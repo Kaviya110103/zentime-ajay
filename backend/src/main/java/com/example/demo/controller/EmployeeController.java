@@ -218,14 +218,16 @@ public class EmployeeController {
         );
 
         emailDetails.setMessage(message);
+        boolean emailSent = false;
         try {
             String emailResponse = emailService.sendEmail(emailDetails);
             logger.info(emailResponse);
+            emailSent = true;
         } catch (Exception mailEx) {
-            logger.warn("Employee credential email failed for employeeId={}: {}", createdEmployee.getId(), mailEx.getMessage());
+            logger.warn("Employee credential email failed for employeeId={}", createdEmployee.getId(), mailEx);
         }
 
-        return ResponseEntity.ok(createdEmployee);
+        return ResponseEntity.ok().header("X-Employee-Email-Sent", String.valueOf(emailSent)).body(createdEmployee);
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -244,7 +246,7 @@ public class EmployeeController {
                 employeeRepository.save(createdEmployee);
                 mirrorEmployeeProfileToMaster(createdEmployee);
             }
-            return ResponseEntity.ok(createdEmployee);
+            return ResponseEntity.ok().headers(createResponse.getHeaders()).body(createdEmployee);
         } catch (IOException e) {
             logger.error("Failed to save image while creating employee", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Image upload failed");

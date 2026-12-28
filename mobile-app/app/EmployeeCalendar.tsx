@@ -1,4 +1,6 @@
 import { Calendar, DateData } from 'react-native-calendars';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { View, Modal, Image, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Dimensions, Alert, Platform, StatusBar } from 'react-native';
 import { AppText as Text } from '../components/AppTypography';
 import { useState, useEffect, useContext, useMemo } from 'react';
@@ -49,8 +51,20 @@ type MarkedDates = {
 };
 
 const { width } = Dimensions.get('window');
+const attendanceColors = {
+  present: '#15803d', absent: '#b91c1c', weekOff: '#fbcfe8',
+  holiday: '#c084fc', missing: '#fbbf24', approvedCL: '#2dd4bf',
+};
+const tile = (backgroundColor: string, color = '#ffffff'): MarkedDate => ({
+  customStyles: {
+    container: { backgroundColor, borderRadius: 8, width: 34, height: 34,
+      justifyContent: 'center', borderWidth: 1, borderColor: '#94a3b8' },
+    text: { color, fontWeight: '600' },
+  },
+});
 
 export default function EmployeeCalendar() {
+  const { bottom } = useSafeAreaInsets();
   const [attendanceMarkedDates, setAttendanceMarkedDates] = useState<MarkedDates>({});
   const [holidayMarkedDates, setHolidayMarkedDates] = useState<MarkedDates>({});
   const [holidaysByDate, setHolidaysByDate] = useState<Record<string, HolidayData>>({});
@@ -58,13 +72,15 @@ export default function EmployeeCalendar() {
   const [attendanceData, setAttendanceData] = useState<AttendanceData | null>(null);
   const [selectedHoliday, setSelectedHoliday] = useState<HolidayData | null>(null);
   const [upcomingHolidays, setUpcomingHolidays] = useState<HolidayData[]>([]);
-  const [activeTab, setActiveTab] = useState<'holidays' | 'attendance'>('holidays');
+  const [activeTab, setActiveTab] = useState<'holidays' | 'attendance'>('attendance');
+  const [unseenHoliday, setUnseenHoliday] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const { employee } = useContext(EmployeeContext);
   const { colors, isDark } = useAppTheme();
   const clientId = employee?.clientId;
   const employeeId = Number(employee?.id);
+  const holidaySeenKey = `calendar-seen-holidays:${clientId}:${employeeId}`;
   const [isLoadingMonthly, setIsLoadingMonthly] = useState(false);
   
   const [isEmployeeReady, setIsEmployeeReady] = useState(false);
@@ -72,9 +88,7 @@ export default function EmployeeCalendar() {
   const markedDates = useMemo<MarkedDates>(() => {
     const merged: MarkedDates = { ...attendanceMarkedDates };
     Object.entries(holidayMarkedDates).forEach(([date, mark]) => {
-      if (!merged[date]) {
-        merged[date] = mark;
-      }
+      merged[date] = mark;
     });
     return merged;
   }, [attendanceMarkedDates, holidayMarkedDates]);
@@ -136,17 +150,16 @@ export default function EmployeeCalendar() {
             const formattedDate = normalizeDateKey(item.date);
             if (!formattedDate) return;
             
-            let dotColor = '#757575';
-            if (item.attendanceStatus === 'Present') dotColor = '#4CAF50';
-            else if (item.attendanceStatus === 'Absent') dotColor = '#F44336';
-            else if (item.attendanceStatus === 'Late') dotColor = '#FF9800';
-            else if (item.attendanceStatus === 'Half Day') dotColor = '#FFC107';
-
-            marked[formattedDate] = {
-              marked: true,
-              dotColor,
-              selectedDotColor: '#FFFFFF',
-            };
+            const status = `${item.attendanceStatus || ''} ${item.dayStatus || ''}`.toLowerCase();
+            if (/holiday/.test(status)) marked[formattedDate] = tile(attendanceColors.holiday, '#111827');
+            else if (/week[ _-]*off/.test(status)) marked[formattedDate] = tile(attendanceColors.weekOff, '#111827');
+            else if (/\bapproved\b/.test(status) && /casual leave|\bcl\b/.test(status)
+              && !/pending|rejected|unapproved|not approved/.test(status)) {
+              marked[formattedDate] = tile(attendanceColors.approvedCL, '#111827');
+            }
+            else if (item.timeIn && !item.timeOut) marked[formattedDate] = tile(attendanceColors.missing, '#111827');
+            else if (/absent|\blop\b/.test(status)) marked[formattedDate] = tile(attendanceColors.absent);
+            else if (/present|late/.test(status) || (item.timeIn && item.timeOut)) marked[formattedDate] = tile(attendanceColors.present);
           } catch (error) {
             console.error('Error processing date:', item.date, error);
           }
@@ -188,11 +201,7 @@ export default function EmployeeCalendar() {
         for (const date = new Date(`${startDate}T00:00:00`); date <= new Date(`${endDate}T00:00:00`); date.setDate(date.getDate() + 1)) {
           const dateKey = toLocalDateKey(date);
           holidayMap[dateKey] = holiday;
-          holidayMarks[dateKey] = {
-            marked: true,
-            dotColor: holiday.holidayType === 'HALF' ? '#8B5CF6' : '#1976D2',
-            selectedDotColor: '#FFFFFF',
-          };
+          holidayMarks[dateKey] = tile(attendanceColors.holiday, '#111827');
         }
       });
 
@@ -212,7 +221,10 @@ export default function EmployeeCalendar() {
         buildApiUrl(`/api/employee/holidays/upcoming/${employeeId}`),
         { timeout: 10000, params: withClientId({}, clientId) }
       );
-      setUpcomingHolidays(Array.isArray(res.data) ? res.data : []);
+      const holidays: HolidayData[] = Array.isArray(res.data) ? res.data : [];
+      setUpcomingHolidays(holidays);
+      const seen = (await AsyncStorage.getItem(holidaySeenKey).catch(() => null) || '').split(',');
+      setUnseenHoliday(holidays.some(({ id }) => !seen.includes(String(id))));
     } catch (err) {
       console.error('Error fetching upcoming holidays:', err);
       setUpcomingHolidays([]);
@@ -604,10 +616,18 @@ export default function EmployeeCalendar() {
 
       <View style={[styles.segmentedControl, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <TouchableOpacity
-          onPress={() => setActiveTab('holidays')}
+          onPress={() => {
+            setActiveTab('holidays');
+            setUnseenHoliday(false);
+            void AsyncStorage.setItem(holidaySeenKey, upcomingHolidays.map(({ id }) => id).join(',')).catch(() => {});
+          }}
           style={[styles.segmentButton, activeTab === 'holidays' && { backgroundColor: colors.primary }]}
         >
           <Text style={[styles.segmentText, { color: activeTab === 'holidays' ? '#ffffff' : colors.mutedText }]}>Upcoming Holidays</Text>
+          {unseenHoliday && activeTab !== 'holidays' && (
+            <View accessible accessibilityLabel="New holiday"
+              style={{ position: 'absolute', top: 5, right: 6, width: 8, height: 8, borderRadius: 4, backgroundColor: '#22c55e' }} />
+          )}
         </TouchableOpacity>
         <TouchableOpacity
           onPress={() => setActiveTab('attendance')}
@@ -657,7 +677,7 @@ export default function EmployeeCalendar() {
           })}
         </ScrollView>
       ) : (
-      <View style={styles.calendarWrapper}>
+      <ScrollView contentContainerStyle={[styles.calendarWrapper, { paddingBottom: 72 + Math.max(bottom, 8) }]}>
         {isLoadingMonthly && (
           <View style={styles.monthlyLoading}>
             <ActivityIndicator size="small" color={colors.primary} />
@@ -666,6 +686,7 @@ export default function EmployeeCalendar() {
         
         <View style={[styles.calendarContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Calendar
+            markingType="custom"
             markedDates={{
               ...markedDates,
               ...(selectedDate && {
@@ -701,7 +722,21 @@ export default function EmployeeCalendar() {
             enableSwipeMonths={true}
           />
         </View>
-      </View>
+          <View style={{ marginTop: 'auto', paddingTop: 12, width: '100%', maxWidth: 400,
+            flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
+            {[
+              ['Present', attendanceColors.present], ['Absent', attendanceColors.absent],
+              ['Week Off', attendanceColors.weekOff], ['Holiday', attendanceColors.holiday],
+              ['Missed Clock-out', attendanceColors.missing], ['Approved CL', attendanceColors.approvedCL],
+            ].map(([label, backgroundColor]) => (
+              <View key={label} style={{ width: '50%', paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <View style={{ width: 16, height: 16, borderRadius: 4, backgroundColor,
+                  borderWidth: 1, borderColor: '#94a3b8' }} />
+                <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600', flexShrink: 1 }}>{label}</Text>
+              </View>
+            ))}
+          </View>
+      </ScrollView>
       )}
 
       <Modal 
@@ -871,7 +906,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   calendarWrapper: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     padding: 16,
   },

@@ -94,6 +94,17 @@ public class PushNotificationService {
         }
     }
 
+    public void unregisterAdminToken(Long clientId, String token) {
+        String previousTenantDb = TenantContext.getTenantDb();
+        try {
+            TenantContext.clear();
+            adminTokenRepository.findByClientIdAndToken(clientId, token)
+                    .ifPresent(adminTokenRepository::delete);
+        } finally {
+            restoreTenantContext(previousTenantDb);
+        }
+    }
+
     public void notifyAnnouncement(Announcement announcement) {
         if (announcement == null) return;
         String title = announcement.getTitle() == null || announcement.getTitle().isBlank()

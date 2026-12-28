@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { EmployeeContext } from '../context/EmployeeContext'; // adjust path if needed
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { APP_THEME_PREFERENCE_KEY, useAppTheme } from '../context/AppThemeContext';
+import { useAdminSession } from '../context/AdminSessionContext';
 
 const WALKTHROUGH_DONE_KEY = 'walkthroughCompleted';
 
@@ -13,6 +14,7 @@ export default function Index() {
   const textAnim = useRef(new Animated.Value(0)).current;
   const router = useRouter();
   const { employee, authReady } = useContext(EmployeeContext);
+  const { adminSession, adminReady } = useAdminSession();
   const { colors, isDark } = useAppTheme();
   // useEffect(() => {
   //   const backAction = () => {
@@ -41,13 +43,15 @@ export default function Index() {
       }).start();
     });
 
-    if (!authReady) {
+    if (!authReady || !adminReady) {
       return;
     }
 
     // Navigate after animation completes
     const timer = setTimeout(async () => {
-      if (employee) {
+      if (adminSession) {
+        router.replace('/AdminDashboard');
+      } else if (employee) {
         router.replace('/WelcomeBack');
       } else {
         const walkthroughCompleted = await AsyncStorage.getItem(WALKTHROUGH_DONE_KEY);
@@ -63,7 +67,7 @@ export default function Index() {
     }, 3000);
 
     return () => clearTimeout(timer);
-  }, [employee, authReady]);
+  }, [employee, authReady, adminSession, adminReady]);
 
   return (
     <View  //div

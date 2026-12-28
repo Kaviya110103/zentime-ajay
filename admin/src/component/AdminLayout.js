@@ -34,6 +34,7 @@ const NAV_ITEMS = [
   { label: "Holiday Calendar", path: "/HolidayCalendar", icon: <FaRegCalendarAlt /> },
   { label: "Announcements", path: "/Announcements", icon: <FaBullhorn /> },
   { label: "Payroll", path: "/Payroll", icon: <FaDollarSign /> },
+  { label: "Report", path: "/Report", icon: <FaClipboardList /> },
   { label: "LocationSet", path: "/LocationSet", icon: <FaMapMarkerAlt /> },
   { label: "Location Requests", path: "/LocationRequests", icon: <FaMapMarkedAlt /> },
   { label: "Notifications", path: "/Notifications", icon: <FaBell /> },

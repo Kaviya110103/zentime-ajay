@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { AdminCard, AdminPage, ErrorBanner } from '../components/admin/AdminShared';
 import { AppText as Text } from '../components/AppTypography';
 import { useAdminSession } from '../context/AdminSessionContext';
@@ -114,8 +114,12 @@ export default function AdminDashboard() {
       rightAction={
         <TouchableOpacity
           onPress={async () => {
-            await logoutAdmin();
-            router.replace('/AdminLogin');
+            try {
+              await logoutAdmin();
+              router.replace('/AdminLogin');
+            } catch {
+              Alert.alert('Unable to log out', 'Connect to the internet and try again so notifications can be disabled.');
+            }
           }}
           style={styles.logoutButton}
         >

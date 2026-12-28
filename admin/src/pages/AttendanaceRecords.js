@@ -100,12 +100,12 @@ function AttendanceFilters() {
 
   const [filters, setFilters] = useState({
     employeeId: archivedEmployeeId,
-    branch: "",
+    branch: searchParams.get("branch") || "",
     startDate: null,
     endDate: null,
     date: null,
-    month: "",
-    year: "",
+    month: searchParams.get("month") || "",
+    year: searchParams.get("year") || "",
     attendanceStatus: "",
     filterType: "basic",
   });

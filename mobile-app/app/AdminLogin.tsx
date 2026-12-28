@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,7 +27,7 @@ function showAlert(title: string, message: string) {
 
 export default function AdminLogin() {
   const router = useRouter();
-  const { setAdminSession } = useAdminSession();
+  const { adminSession, adminReady, setAdminSession } = useAdminSession();
   const { colors, isDark } = useAppTheme();
   const { width } = useWindowDimensions();
   const [username, setUsername] = useState('');
@@ -37,6 +37,12 @@ export default function AdminLogin() {
   const [message, setMessage] = useState('');
   const cardMaxWidth = width >= 900 ? 460 : 420;
   const placeholderColor = isDark ? '#94a3b8' : '#9ca3af';
+
+  useEffect(() => {
+    if (adminReady && adminSession) {
+      router.replace('/AdminDashboard');
+    }
+  }, [adminReady, adminSession, router]);
 
   const handleLogin = async () => {
     if (loading) return;

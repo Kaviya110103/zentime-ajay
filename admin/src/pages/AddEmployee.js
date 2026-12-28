@@ -574,7 +574,9 @@ export default function AddEmployee() {
         alert(
           isEditMode
             ? `Success: Employee ${data.firstName} updated!`
-            : `Success: Employee ${data.firstName} added!`
+            : response.headers.get("X-Employee-Email-Sent") === "true"
+              ? `Success: Employee ${data.firstName} added and credentials email sent!`
+              : `Employee ${data.firstName} added, but email delivery could not be confirmed. Please contact your administrator. Do not create the employee again.`
         );
         handleCancel();
       } else {

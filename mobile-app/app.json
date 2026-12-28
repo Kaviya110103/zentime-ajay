@@ -2,7 +2,7 @@
   "expo": {
     "name": "ZenTime",
     "slug": "mynewapp",
-    "version": "1.1.14",
+    "version": "1.1.15",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -29,7 +29,7 @@
 
     "android": {
       "package": "com.wingroo.MyNewApp",
-      "versionCode": 25,
+      "versionCode": 26,
       "userInterfaceStyle": "automatic",
       "googleServicesFile": "./google-services.json",
       "edgeToEdgeEnabled": true,

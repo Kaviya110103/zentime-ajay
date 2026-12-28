@@ -19,6 +19,7 @@ import { EmployeeContext } from '../context/EmployeeContext';
 import { AdminSessionProvider, useAdminSession } from '../context/AdminSessionContext';
 import { useNotificationSetup } from '../useNotificationSetup';
 import { buildApiUrl } from '../lib/api';
+import { registerAdminPushToken } from '../lib/adminPushRegistration';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { APP_FONT_FAMILY } from '../lib/typography';
 import { PaperProvider } from 'react-native-paper';
@@ -69,26 +70,18 @@ const NotificationRegistrar = () => {
   }, [employee, expoPushToken, lastRegisteredToken]);
 
   useEffect(() => {
-    if (!adminSession?.id || !expoPushToken) return;
+    if (!adminSession?.id) {
+      setLastRegisteredAdminToken(null);
+      return;
+    }
+    if (!expoPushToken) return;
 
     const registrationKey = `${adminSession.id}:${expoPushToken}`;
     if (registrationKey === lastRegisteredAdminToken) return;
 
     const register = async () => {
       try {
-        const response = await fetch(buildApiUrl(`/api/clients/${adminSession.id}/push-token`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: expoPushToken }),
-        });
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.warn(
-            `Failed to register admin push token (HTTP ${response.status}):`,
-            errorText || 'No response body'
-          );
-          return;
-        }
+        await registerAdminPushToken(adminSession.id, expoPushToken);
         console.log('Admin push token registered for client:', adminSession.id);
         setLastRegisteredAdminToken(registrationKey);
       } catch (err) {

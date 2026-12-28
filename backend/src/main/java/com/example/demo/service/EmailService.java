@@ -29,7 +29,7 @@ public class EmailService {
         try {
             ensureMailConfigured();
             SimpleMailMessage mailMessage = new SimpleMailMessage();
-            mailMessage.setFrom(emailDetails.getSender());
+            mailMessage.setFrom(configuredSender);
             mailMessage.setTo(emailDetails.getReceiver());
             mailMessage.setSubject(emailDetails.getSubject());
             mailMessage.setText(emailDetails.getMessage());

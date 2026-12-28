@@ -326,7 +326,7 @@ const EmployeeInfo: React.FC<EmployeeInfoProps> = ({ employeeId }) => {
     }
 
     setLoading(false);
-  }, [employeeId, clientId, employees]);
+  }, [employeeId, clientId]);
 
   useEffect(() => {
     const updateTime = () => {

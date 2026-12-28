@@ -313,6 +313,16 @@ public class ClientController {
         return ResponseEntity.ok(Map.of("message", "Admin push token registered"));
     }
 
+    @DeleteMapping(path = "/{id:\\d+}/push-token", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> unregisterAdminPushToken(@PathVariable Long id, @RequestBody Map<String, String> payload) {
+        String token = payload == null ? null : payload.get("token");
+        if (token == null || token.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "token is required"));
+        }
+        pushNotificationService.unregisterAdminToken(id, token);
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/{id:\\d+}")
     public ResponseEntity<?> deleteClient(@PathVariable Long id) {
         try {

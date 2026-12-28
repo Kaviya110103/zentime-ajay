@@ -200,19 +200,24 @@ const AttendanceFlow: React.FC = () => {
         if (view === "timeIn") {
           await router.replace(`/MarkTimeIn?recordId=${record.id}`);
         } else if (view === "timeOut") {
+          const [latestEmployeeResponse, latestDaysResponse] = await Promise.all([
+            axios.get(buildApiUrl(`/api/employees/${employeeId}`, { clientId: employee?.clientId }), { timeout: 10000 }),
+            axios.get<AdditionalWorkingDay[]>(buildApiUrl(`/api/employees/${employeeId}/additional-working-days`, { clientId: employee?.clientId }), { timeout: 10000 }),
+          ]);
+          const latestEmployee = latestEmployeeResponse.data;
+          const latestDays = Array.isArray(latestDaysResponse.data) ? latestDaysResponse.data : [];
           const now = new Date();
           const currentHour = now.getHours();
           const currentMinutes = now.getMinutes();
           const currentTimeInMinutes = currentHour * 60 + currentMinutes;
-          const additionalShift = resolveAdditionalWorkingDay(additionalWorkingDays, now);
+          const additionalShift = resolveAdditionalWorkingDay(latestDays, now);
           const additionalShiftEnd =
             additionalShift?.timeOut ||
             additionalShift?.endTime ||
             additionalShift?.shiftEndTime;
           const configuredShiftEnd =
             parseTimeStringToMinutes(additionalShiftEnd) ??
-            parseTimeStringToMinutes(record?.expectedShiftEnd) ??
-            parseTimeStringToMinutes(employee?.shiftEndTime);
+            parseTimeStringToMinutes(latestEmployee?.shiftEndTime);
           let allowedTimeInMinutes = configuredShiftEnd;
 
           if (allowedTimeInMinutes == null) {
@@ -233,7 +238,8 @@ const AttendanceFlow: React.FC = () => {
           const isAllowedToClockOut = currentTimeInMinutes >= allowedTimeInMinutes;
 
           if (isAllowedToClockOut) {
-            await router.replace(`/MarkTimeOut?recordId=${record.id}`);
+            const shiftEnd = `${Math.floor(allowedTimeInMinutes / 60)}:${String(allowedTimeInMinutes % 60).padStart(2, '0')}`;
+            await router.replace({ pathname: '/MarkTimeOut', params: { recordId: String(record.id), shiftEnd } });
           } else {
             const hours = Math.floor(allowedTimeInMinutes / 60);
             const minutes = allowedTimeInMinutes % 60;
