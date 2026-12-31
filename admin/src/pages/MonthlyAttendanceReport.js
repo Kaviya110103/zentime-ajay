@@ -32,6 +32,25 @@ const todayInIndia = () => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(new Date());
 const present = (value) => value != null && value !== "" && value !== "-";
+const formatTime = (value) => {
+  if (!present(value)) return "-";
+  const text = String(value).trim();
+  const timeMatch = text.match(/(?:T|\s|^)(\d{2}):(\d{2})(?::\d{2})?/);
+  if (timeMatch && !/(Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    const hour24 = Number(timeMatch[1]);
+    const minute = timeMatch[2];
+    const period = hour24 >= 12 ? "PM" : "AM";
+    const hour12 = hour24 % 12 || 12;
+    return `${String(hour12).padStart(2, "0")}:${minute} ${period}`;
+  }
+  const parsed = new Date(text);
+  if (!Number.isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true,
+    }).format(parsed);
+  }
+  return text;
+};
 let checkedInitialNavigation = false;
 const dateKey = (value) => {
   const date = String(value || "").slice(0, 10);
@@ -47,7 +66,7 @@ function summarize(employee, records, payroll, today) {
   const byDate = new Map();
   for (const row of records) {
     const date = dateKey(row.date);
-    if (!date || date >= today) continue;
+    if (!date || date > today) continue;
     const rows = byDate.get(date) || [];
     rows.push(row);
     byDate.set(date, rows);
@@ -60,15 +79,24 @@ function summarize(employee, records, payroll, today) {
   const calendarRows = payroll?.dailyRows ?? [...new Map(
     records.filter((row) => dateKey(row.date)).map((row) => [dateKey(row.date), row])
   ).values()];
-  const days = calendarRows.filter((row) => dateKey(row.date) < today);
+  const days = calendarRows.filter((row) => dateKey(row.date) <= today);
   const holidayWeekOffs = payroll?.dailyRows?.filter((row) => row.weekOff && row.holiday).length;
+  const paidLeaveDates = new Set(
+    (payroll?.dailyRows || [])
+      .filter((row) => row.paidPayrollDay && (/leave/i.test(String(row.payrollRemark || ""))
+        || (row.countStatus === "Absent" && !row.weekOff && !row.holiday)))
+      .map((row) => dateKey(row.date))
+  );
+  const absentRows = unique.filter((row) => row.countStatus === "Absent"
+    && !row.weekOff && !row.holiday && !present(row.timeIn) && !present(row.timeOut)
+    && !paidLeaveDates.has(dateKey(row.date)));
+  const absentCount = duplicate ? null : absentRows.length;
   return {
-    autoLop: payroll?.absentDays,
+    autoLop: payroll?.absentDays ?? absentCount,
     details: {
       name: unique,
       present: unique.filter((row) => row.countStatus === "Present"),
-      absent: unique.filter((row) => row.countStatus === "Absent"
-        && !row.weekOff && !row.holiday && !present(row.timeIn) && !present(row.timeOut)),
+      absent: absentRows,
       scheduled: calendarRows.filter((row) => row.weekOff && !row.holiday),
       holidays: calendarRows.filter((row) => row.holiday),
       lateDays: unique.filter((row) => row.lateMinutes > 0),
@@ -77,8 +105,7 @@ function summarize(employee, records, payroll, today) {
     },
     id: employee.id, branch: employee.branch || "",
     presentDays: duplicate ? null : unique.filter((row) => row.countStatus === "Present").length,
-    absent: duplicate ? null : unique.filter((row) => row.countStatus === "Absent"
-      && !row.weekOff && !row.holiday && !present(row.timeIn) && !present(row.timeOut)).length,
+    absent: absentCount,
     name: [employee.firstName, employee.lastName].filter(Boolean).join(" "),
     lateDays: duplicate ? null : late.filter(Boolean).length,
     late: duplicate ? null : late.reduce((a, b) => a + b, 0),
@@ -256,7 +283,7 @@ export default function MonthlyAttendanceReport() {
       columns.map(([, label]) => label),
       ...rows.map((row) => {
         const values = { ...row, present: row.presentDays == null ? null : `${row.presentDays}/${calendarDays}`,
-          lop: savedLop[lopKey(row)] ?? row.autoLop };
+          lop: savedLop[lopKey(row)] ?? row.autoLop ?? null };
         return columns.map(([key]) => values[key] ?? null);
       }),
     ]);
@@ -359,7 +386,7 @@ export default function MonthlyAttendanceReport() {
               <TableBody>{detail.rows.map((row, index) => (
                 <TableRow key={row.id ?? index}>{(detail.key === "cl"
                   ? [row.startDate || row.date, row.endDate || row.startDate || row.date, row.leaveType, row.status, row.reason]
-                  : [row.date, row.displayStatus || row.countStatus, row.timeIn, row.timeOut, row.lateMinutes, row.earlyOutMinutes])
+                  : [row.date, row.displayStatus || row.countStatus, formatTime(row.timeIn), formatTime(row.timeOut), row.lateMinutes, row.earlyOutMinutes])
                   .map((value, cell) => <TableCell key={cell}>{value ?? "-"}</TableCell>)}</TableRow>
               ))}</TableBody>
             </Table></TableContainer>}

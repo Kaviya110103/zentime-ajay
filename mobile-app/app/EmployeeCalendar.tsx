@@ -23,6 +23,7 @@ type AttendanceData = {
   location?: string;
   timoutReason?: string;
   missedTimes?: number;
+  workedHours?: number | null;
 };
 
 type HolidayData = {
@@ -52,8 +53,8 @@ type MarkedDates = {
 
 const { width } = Dimensions.get('window');
 const attendanceColors = {
-  present: '#15803d', absent: '#b91c1c', weekOff: '#fbcfe8',
-  holiday: '#c084fc', missing: '#fbbf24', approvedCL: '#2dd4bf',
+  present: '#15803d', absent: '#b91c1c', weekOff: '#64748b',
+  holiday: '#2563eb', missing: 'transparent', approvedCL: '#d97706',
 };
 const tile = (backgroundColor: string, color = '#ffffff'): MarkedDate => ({
   customStyles: {
@@ -128,36 +129,63 @@ export default function EmployeeCalendar() {
     
     setIsLoadingMonthly(true);
     try {
-      const url = buildApiUrl(`/api/attendance/monthly/${employeeId}/${year}/${String(month).padStart(2, '0')}`);
+      const url = buildApiUrl(`/api/attendance-records/by-employee-month`);
+      const leavesUrl = buildApiUrl(`/api/leaves/employee/${employeeId}`);
       
-      const res = await axios.get(url, {
-        timeout: 15000,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        params: withClientId({}, clientId),
-      });
+      const [res, leavesRes] = await Promise.all([
+        axios.get(url, {
+          timeout: 15000,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          params: withClientId({ employeeId, month, year }, clientId),
+        }),
+        axios.get(leavesUrl, {
+          timeout: 10000,
+          headers: { 'Content-Type': 'application/json' },
+          params: withClientId({}, clientId),
+        }).catch(() => ({ data: [] })),
+      ]);
       
       const data = res.data;
+      const approvedClDates = new Set<string>();
+      if (Array.isArray(leavesRes.data)) {
+        leavesRes.data.forEach((leave: any) => {
+          const leaveType = String(leave?.leaveType || '').toLowerCase();
+          const leaveStatus = String(leave?.status || '').toLowerCase();
+          if (leaveStatus === 'approved' && /casual\s*leave|\bcl\b/.test(leaveType)) {
+            const start = normalizeDateKey(leave?.startDate || leave?.date);
+            const end = normalizeDateKey(leave?.endDate || leave?.startDate || leave?.date) || start;
+            if (start && end) {
+              for (const d = new Date(`${start}T00:00:00`); d <= new Date(`${end}T00:00:00`); d.setDate(d.getDate() + 1)) {
+                approvedClDates.add(toLocalDateKey(d));
+              }
+            }
+          }
+        });
+      }
 
       const marked: MarkedDates = {};
       
       if (Array.isArray(data)) {
-        data.forEach((item: AttendanceData) => {
+        data.forEach((item: any) => {
           if (!item.date) return;
           
           try {
             const formattedDate = normalizeDateKey(item.date);
             if (!formattedDate) return;
             
-            const status = `${item.attendanceStatus || ''} ${item.dayStatus || ''}`.toLowerCase();
-            if (/holiday/.test(status)) marked[formattedDate] = tile(attendanceColors.holiday, '#111827');
-            else if (/week[ _-]*off/.test(status)) marked[formattedDate] = tile(attendanceColors.weekOff, '#111827');
-            else if (/\bapproved\b/.test(status) && /casual leave|\bcl\b/.test(status)
-              && !/pending|rejected|unapproved|not approved/.test(status)) {
-              marked[formattedDate] = tile(attendanceColors.approvedCL, '#111827');
+            const status = `${item.attendanceStatus || ''} ${item.dayStatus || ''} ${item.displayStatus || ''}`.toLowerCase();
+            if (item.holiday || /holiday/.test(status)) marked[formattedDate] = tile(attendanceColors.holiday);
+            else if (item.weekOff || /week[ _-]*off/.test(status)) marked[formattedDate] = tile(attendanceColors.weekOff);
+            else if (
+              approvedClDates.has(formattedDate)
+              || (/\bapproved\b/.test(status) && /casual leave|\bcl\b/.test(status)
+                && !/pending|rejected|unapproved|not approved/.test(status))
+            ) {
+              marked[formattedDate] = tile(attendanceColors.approvedCL);
             }
-            else if (item.timeIn && !item.timeOut) marked[formattedDate] = tile(attendanceColors.missing, '#111827');
+            else if (item.timeIn && !item.timeOut) marked[formattedDate] = tile(attendanceColors.missing, colors.text);
             else if (/absent|\blop\b/.test(status)) marked[formattedDate] = tile(attendanceColors.absent);
             else if (/present|late/.test(status) || (item.timeIn && item.timeOut)) marked[formattedDate] = tile(attendanceColors.present);
           } catch (error) {
@@ -201,7 +229,7 @@ export default function EmployeeCalendar() {
         for (const date = new Date(`${startDate}T00:00:00`); date <= new Date(`${endDate}T00:00:00`); date.setDate(date.getDate() + 1)) {
           const dateKey = toLocalDateKey(date);
           holidayMap[dateKey] = holiday;
-          holidayMarks[dateKey] = tile(attendanceColors.holiday, '#111827');
+          holidayMarks[dateKey] = tile(attendanceColors.holiday);
         }
       });
 
@@ -412,73 +440,92 @@ export default function EmployeeCalendar() {
     }
     
     if (attendanceData) {
+      const statusColor = getStatusColor(attendanceData.attendanceStatus);
+      const normalizedStatus = `${attendanceData.attendanceStatus || ''} ${attendanceData.dayStatus || ''}`.toLowerCase();
+      const statusIcon: any = /absent/.test(normalizedStatus)
+        ? 'x-circle'
+        : /holiday/.test(normalizedStatus)
+        ? 'gift'
+        : /week/.test(normalizedStatus)
+        ? 'coffee'
+        : attendanceData.timeIn && !attendanceData.timeOut
+        ? 'alert-circle'
+        : 'check-circle';
+
       return (
         <>
-          <View style={styles.dateHeader}>
-            <Feather name="calendar" size={20} color={colors.primary} />
-            <Text style={[styles.dateText, { color: colors.text }]}>
-              {formatDate(attendanceData.date)}
-            </Text>
-          </View>
-
           <View style={[
             styles.statusCard,
-            {backgroundColor: getStatusColor(attendanceData.attendanceStatus) + '20'}
+            {
+              backgroundColor: isDark ? `${statusColor}22` : `${statusColor}14`,
+              borderColor: `${statusColor}44`,
+              borderWidth: 1,
+            },
           ]}>
-            <Text style={[
-              styles.statusText,
-              {color: getStatusColor(attendanceData.attendanceStatus)}
-            ]}>
-              {attendanceData.attendanceStatus || 'No Status'}
-            </Text>
-            {!!attendanceData.dayStatus && (
-              <Text style={styles.dayStatusText}>• {attendanceData.dayStatus}</Text>
+            <View style={[styles.statusIconCircle, { backgroundColor: `${statusColor}25` }]}>
+              <Feather name={statusIcon} size={22} color={statusColor} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.statusText, { color: statusColor }]}>
+                {attendanceData.attendanceStatus || 'No Status'}
+              </Text>
+              {!!attendanceData.dayStatus && (
+                <Text style={[styles.dayStatusText, { color: colors.mutedText }]}>
+                  {attendanceData.dayStatus}
+                </Text>
+              )}
+            </View>
+            {attendanceData.workedHours != null && Number(attendanceData.workedHours) > 0 && (
+              <View style={[styles.workedPill, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.workedPillValue, { color: colors.text }]}>
+                  {Number(attendanceData.workedHours).toFixed(2)}h
+                </Text>
+                <Text style={[styles.workedPillLabel, { color: colors.mutedText }]}>Worked</Text>
+              </View>
             )}
+          </View>
+
+          <View style={styles.timeSummaryRow}>
+            <View style={[styles.timeSummaryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <View style={[styles.timeIconBadge, { backgroundColor: isDark ? 'rgba(21,128,61,0.22)' : '#DCFCE7' }]}>
+                <Feather name="log-in" size={16} color="#15803d" />
+              </View>
+              <Text style={[styles.timeSummaryLabel, { color: colors.mutedText }]}>Clock In</Text>
+              <Text style={[styles.timeSummaryValue, { color: colors.text }]}>
+                {formatTime(attendanceData.timeIn)}
+              </Text>
+            </View>
+
+            <View style={[styles.timeSummaryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <View style={[styles.timeIconBadge, { backgroundColor: isDark ? 'rgba(124,58,237,0.22)' : '#EDE9FE' }]}>
+                <Feather name="log-out" size={16} color="#7c3aed" />
+              </View>
+              <Text style={[styles.timeSummaryLabel, { color: colors.mutedText }]}>Clock Out</Text>
+              <Text style={[styles.timeSummaryValue, { color: colors.text }]}>
+                {formatTime(attendanceData.timeOut)}
+              </Text>
+            </View>
           </View>
 
           <View style={[styles.detailsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             {!!selectedHoliday && (
-              <View style={styles.detailRow}>
-                <View style={styles.detailIcon}>
-                  <Feather name="gift" size={18} color="#1976D2" />
+              <View style={[styles.detailRow, { borderBottomColor: colors.border }]}>
+                <View style={[styles.detailIcon, { backgroundColor: isDark ? 'rgba(37,99,235,0.2)' : '#EFF6FF' }]}>
+                  <Feather name="gift" size={16} color="#2563eb" />
                 </View>
                 <View style={styles.detailContent}>
                   <Text style={[styles.detailLabel, { color: colors.mutedText }]}>Holiday</Text>
-                  <Text style={[styles.detailValue, { color: '#1976D2' }]}>
+                  <Text style={[styles.detailValue, { color: '#2563eb' }]}>
                     {selectedHoliday.holidayName} ({getHolidayTypeLabel(selectedHoliday.holidayType)})
                   </Text>
                 </View>
               </View>
             )}
 
-            <View style={styles.detailRow}>
-              <View style={styles.detailIcon}>
-                <Feather name="clock" size={18} color={colors.mutedText} />
-              </View>
-              <View style={styles.detailContent}>
-                <Text style={[styles.detailLabel, { color: colors.mutedText }]}>Time In</Text>
-                <Text style={[styles.detailValue, { color: colors.text }]}>
-                  {formatTime(attendanceData.timeIn)}
-                </Text>
-              </View>
-            </View>
-            
-            <View style={styles.detailRow}>
-              <View style={styles.detailIcon}>
-                <Feather name="clock" size={18} color={colors.mutedText} />
-              </View>
-              <View style={styles.detailContent}>
-                <Text style={[styles.detailLabel, { color: colors.mutedText }]}>Time Out</Text>
-                <Text style={[styles.detailValue, { color: colors.text }]}>
-                  {formatTime(attendanceData.timeOut)}
-                </Text>
-              </View>
-            </View>
-            
             {!!attendanceData.location && (
-              <View style={styles.detailRow}>
-                <View style={styles.detailIcon}>
-                  <Feather name="map-pin" size={18} color={colors.mutedText} />
+              <View style={[styles.detailRow, { borderBottomColor: colors.border }]}>
+                <View style={[styles.detailIcon, { backgroundColor: isDark ? 'rgba(148,163,184,0.16)' : '#F3F4F6' }]}>
+                  <Feather name="map-pin" size={16} color={colors.primary} />
                 </View>
                 <View style={styles.detailContent}>
                   <Text style={[styles.detailLabel, { color: colors.mutedText }]}>Location</Text>
@@ -488,13 +535,13 @@ export default function EmployeeCalendar() {
             )}
             
             {attendanceData.missedTimes != null && attendanceData.missedTimes > 0 && (
-              <View style={styles.detailRow}>
-                <View style={styles.detailIcon}>
-                  <Feather name="alert-circle" size={18} color="#F44336" />
+              <View style={[styles.detailRow, { borderBottomColor: colors.border }]}>
+                <View style={[styles.detailIcon, { backgroundColor: isDark ? 'rgba(239,68,68,0.18)' : '#FEE2E2' }]}>
+                  <Feather name="alert-circle" size={16} color="#ef4444" />
                 </View>
                 <View style={styles.detailContent}>
                   <Text style={[styles.detailLabel, { color: colors.mutedText }]}>Missed Time</Text>
-                  <Text style={[styles.detailValue, {color: '#F44336'}]}>
+                  <Text style={[styles.detailValue, { color: '#ef4444' }]}>
                     {attendanceData.missedTimes} minutes
                   </Text>
                 </View>
@@ -502,23 +549,35 @@ export default function EmployeeCalendar() {
             )}
             
             {!!attendanceData.timoutReason && (
-              <View style={styles.detailRow}>
-                <View style={styles.detailIcon}>
-                  <Feather name="info" size={18} color="#FF9800" />
+              <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
+                <View style={[styles.detailIcon, { backgroundColor: isDark ? 'rgba(245,158,11,0.18)' : '#FEF3C7' }]}>
+                  <Feather name="info" size={16} color="#d97706" />
                 </View>
                 <View style={styles.detailContent}>
                   <Text style={[styles.detailLabel, { color: colors.mutedText }]}>Reason</Text>
-                  <Text style={[styles.detailValue, {color: '#FF9800'}]}>
+                  <Text style={[styles.detailValue, { color: '#d97706' }]}>
                     {attendanceData.timoutReason}
                   </Text>
+                </View>
+              </View>
+            )}
+
+            {!selectedHoliday && !attendanceData.location && !(attendanceData.missedTimes != null && attendanceData.missedTimes > 0) && !attendanceData.timoutReason && (
+              <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
+                <View style={[styles.detailIcon, { backgroundColor: isDark ? 'rgba(148,163,184,0.16)' : '#F3F4F6' }]}>
+                  <Feather name="calendar" size={16} color={colors.mutedText} />
+                </View>
+                <View style={styles.detailContent}>
+                  <Text style={[styles.detailLabel, { color: colors.mutedText }]}>Date</Text>
+                  <Text style={[styles.detailValue, { color: colors.text }]}>{formatDate(attendanceData.date)}</Text>
                 </View>
               </View>
             )}
           </View>
 
           {(!!attendanceData.imageInBase64 || !!attendanceData.imageOutBase64) && (
-            <View style={styles.imagesSection}>
-              <Text style={styles.sectionTitle}>Check-in Photos</Text>
+            <View style={[styles.imagesSection, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Check-in / Check-out Photos</Text>
               <View style={styles.imageRow}>
                 {attendanceData.imageInBase64 ? (
                   <View style={styles.imageContainer}>
@@ -531,12 +590,12 @@ export default function EmployeeCalendar() {
                       resizeMode="cover"
                       onError={(e) => console.log('Image load error:', e.nativeEvent.error)}
                     />
-                    <Text style={styles.imageLabel}>Check-in</Text>
+                    <Text style={[styles.imageLabel, { color: colors.mutedText }]}>Check-in</Text>
                   </View>
                 ) : (
-                  <View style={styles.noImageContainer}>
-                    <Feather name="camera-off" size={32} color="#9CA3AF" />
-                    <Text style={styles.noImageText}>No check-in photo</Text>
+                  <View style={[styles.noImageContainer, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <Feather name="camera-off" size={28} color={colors.mutedText} />
+                    <Text style={[styles.noImageText, { color: colors.mutedText }]}>No check-in photo</Text>
                   </View>
                 )}
                 
@@ -551,12 +610,12 @@ export default function EmployeeCalendar() {
                       resizeMode="cover"
                       onError={(e) => console.log('Image load error:', e.nativeEvent.error)}
                     />
-                    <Text style={styles.imageLabel}>Check-out</Text>
+                    <Text style={[styles.imageLabel, { color: colors.mutedText }]}>Check-out</Text>
                   </View>
                 ) : (
-                  <View style={styles.noImageContainer}>
-                    <Feather name="camera-off" size={32} color="#9CA3AF" />
-                    <Text style={styles.noImageText}>No check-out photo</Text>
+                  <View style={[styles.noImageContainer, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <Feather name="camera-off" size={28} color={colors.mutedText} />
+                    <Text style={[styles.noImageText, { color: colors.mutedText }]}>No check-out photo</Text>
                   </View>
                 )}
               </View>
@@ -568,11 +627,15 @@ export default function EmployeeCalendar() {
 
     if (selectedHoliday) {
       return (
-        <View style={styles.noDataContainer}>
-          <Feather name="gift" size={48} color="#1976D2" />
-          <Text style={[styles.noDataText, { color: '#1976D2' }]}>{selectedHoliday.holidayName}</Text>
-          <Text style={styles.noDataSubtext}>{getHolidayTypeLabel(selectedHoliday.holidayType)}</Text>
-          <Text style={styles.noDataSubtext}>
+        <View style={[styles.noDataContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={[styles.emptyIconCircle, { backgroundColor: isDark ? 'rgba(37,99,235,0.2)' : '#EFF6FF' }]}>
+            <Feather name="gift" size={34} color="#2563eb" />
+          </View>
+          <Text style={[styles.noDataText, { color: '#2563eb' }]}>{selectedHoliday.holidayName}</Text>
+          <Text style={[styles.noDataSubtext, { color: colors.mutedText }]}>
+            {getHolidayTypeLabel(selectedHoliday.holidayType)}
+          </Text>
+          <Text style={[styles.noDataSubtext, { color: colors.text, fontWeight: '600', marginTop: 6 }]}>
             {selectedDate ? formatDate(selectedDate) : selectedHoliday.holidayDate}
           </Text>
         </View>
@@ -580,10 +643,12 @@ export default function EmployeeCalendar() {
     }
     
     return (
-      <View style={styles.noDataContainer}>
-        <Feather name="calendar" size={48} color="#9CA3AF" />
-        <Text style={styles.noDataText}>No attendance record found for this date</Text>
-        <Text style={styles.noDataSubtext}>
+      <View style={[styles.noDataContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={[styles.emptyIconCircle, { backgroundColor: isDark ? 'rgba(148,163,184,0.16)' : '#F3F4F6' }]}>
+          <Feather name="calendar" size={34} color={colors.mutedText} />
+        </View>
+        <Text style={[styles.noDataText, { color: colors.text }]}>No attendance record found</Text>
+        <Text style={[styles.noDataSubtext, { color: colors.mutedText }]}>
           {selectedDate ? formatDate(selectedDate) : 'Selected date'}
         </Text>
       </View>
@@ -639,37 +704,64 @@ export default function EmployeeCalendar() {
 
       {activeTab === 'holidays' ? (
         <ScrollView style={styles.holidayList} contentContainerStyle={styles.holidayListContent} showsVerticalScrollIndicator={false}>
+          <View style={[styles.holidaySummaryBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={[styles.holidayBannerIcon, { backgroundColor: isDark ? 'rgba(37,99,235,0.22)' : '#DBEAFE' }]}>
+                <Feather name="gift" size={18} color="#2563eb" />
+              </View>
+              <View>
+                <Text style={[styles.holidayBannerTitle, { color: colors.text }]}>Upcoming Holidays</Text>
+                <Text style={[styles.holidayBannerSub, { color: colors.mutedText }]}>
+                  Scheduled company &amp; public holidays
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.holidayCountPill, { backgroundColor: isDark ? 'rgba(37,99,235,0.25)' : '#EFF6FF' }]}>
+              <Text style={styles.holidayCountText}>{upcomingHolidays.length}</Text>
+            </View>
+          </View>
+
           {upcomingHolidays.length === 0 ? (
             <View style={[styles.emptyHolidayState, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Feather name="calendar" size={36} color={colors.mutedText} />
-              <Text style={[styles.emptyHolidayText, { color: colors.mutedText }]}>No upcoming holidays announced.</Text>
+              <View style={[styles.emptyIconCircle, { backgroundColor: isDark ? 'rgba(148,163,184,0.16)' : '#F3F4F6' }]}>
+                <Feather name="calendar" size={30} color={colors.mutedText} />
+              </View>
+              <Text style={[styles.emptyHolidayText, { color: colors.text, fontWeight: '600' }]}>
+                No upcoming holidays announced
+              </Text>
+              <Text style={{ color: colors.mutedText, fontSize: 12, marginTop: 4 }}>
+                New holidays will appear here once scheduled.
+              </Text>
             </View>
           ) : upcomingHolidays.map((holiday) => {
             const isHalfDay = holiday.holidayType === 'HALF';
             const tile = getHolidayDateTile(holiday);
             const accentColor = isHalfDay ? '#7c3aed' : '#2563eb';
+            const softBg = isHalfDay
+              ? (isDark ? 'rgba(124,58,237,0.2)' : '#F3E8FF')
+              : (isDark ? 'rgba(37,99,235,0.2)' : '#EFF6FF');
             return (
               <View key={String(holiday.id)} style={[styles.holidayCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <View style={[styles.holidayAccent, { backgroundColor: accentColor }]} />
-                <View style={[styles.holidayDateTile, { backgroundColor: isHalfDay ? '#f3e8ff' : '#e0f2fe' }]}>
+                <View style={[styles.holidayDateTile, { backgroundColor: softBg, borderColor: `${accentColor}33`, borderWidth: 1 }]}>
                   <Text style={[styles.holidayTileDay, { color: accentColor }]}>{tile.day}</Text>
                   <Text style={[styles.holidayTileMonth, { color: accentColor }]}>{tile.month}</Text>
                 </View>
                 <View style={styles.holidayDetails}>
                   <View style={styles.holidayTitleRow}>
                     <Text numberOfLines={1} style={[styles.holidayName, { color: colors.text }]}>{holiday.holidayName || 'Holiday'}</Text>
-                    <View style={[styles.durationBadge, { backgroundColor: isHalfDay ? '#f3e8ff' : '#e0f2fe' }]}>
-                      <Feather name="clock" size={12} color={accentColor} />
+                    <View style={[styles.durationBadge, { backgroundColor: softBg }]}>
+                      <Feather name="clock" size={11} color={accentColor} />
                       <Text style={[styles.durationText, { color: accentColor }]}>{getHolidayDuration(holiday)}</Text>
                     </View>
                   </View>
                   <View style={styles.holidayMetaRow}>
-                    <Feather name="calendar" size={14} color={colors.mutedText} />
+                    <Feather name="calendar" size={13} color={colors.mutedText} />
                     <Text numberOfLines={2} style={[styles.holidayDate, { color: colors.mutedText }]}>{formatHolidayRange(holiday)}</Text>
                   </View>
-                  <View style={styles.holidayMetaRow}>
-                    <Feather name={isHalfDay ? 'sun' : 'gift'} size={14} color={accentColor} />
-                    <Text style={[styles.holidayType, { color: colors.mutedText }]}>{getHolidayTypeLabel(holiday.holidayType)}</Text>
+                  <View style={[styles.holidayTypeChip, { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F8FAFC', borderColor: colors.border }]}>
+                    <Feather name={isHalfDay ? 'sun' : 'award'} size={12} color={accentColor} />
+                    <Text style={[styles.holidayType, { color: colors.text }]}>{getHolidayTypeLabel(holiday.holidayType)}</Text>
                   </View>
                 </View>
               </View>
@@ -748,13 +840,20 @@ export default function EmployeeCalendar() {
       >
         <View style={modalContainerStyle}>
           <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Attendance / Holiday Details</Text>
+            <View>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Attendance Details</Text>
+              {!!(attendanceData?.date || selectedDate) && (
+                <Text style={{ fontSize: 13, color: colors.mutedText, marginTop: 2 }}>
+                  {attendanceData?.date ? formatDate(attendanceData.date) : formatDate(selectedDate!)}
+                </Text>
+              )}
+            </View>
             <TouchableOpacity 
-              style={styles.closeButton}
+              style={[styles.closeButton, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#F3F4F6' }]}
               onPress={() => setModalVisible(false)}
               activeOpacity={0.7}
             >
-              <Feather name="x" size={24} color="#6B7280" />
+              <Feather name="x" size={20} color={colors.text} />
             </TouchableOpacity>
           </View>
 
@@ -824,22 +923,64 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 32,
   },
+  holidaySummaryBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+  },
+  holidayBannerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  holidayBannerTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  holidayBannerSub: {
+    fontSize: 12,
+    marginTop: 1,
+  },
+  holidayCountPill: {
+    minWidth: 32,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  holidayCountText: {
+    color: '#2563eb',
+    fontSize: 14,
+    fontWeight: '800',
+  },
   holidayCard: {
     flexDirection: 'row',
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 14,
     minHeight: 112,
-    marginBottom: 10,
+    marginBottom: 12,
     overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
   },
   holidayAccent: {
-    width: 4,
+    width: 5,
   },
   holidayDateTile: {
-    width: 58,
+    width: 62,
     margin: 12,
-    marginRight: 2,
-    borderRadius: 8,
+    marginRight: 4,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -887,6 +1028,18 @@ const styles = StyleSheet.create({
   },
   holidayType: {
     fontSize: 12,
+    fontWeight: '600',
+  },
+  holidayTypeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
   },
   holidayMetaRow: {
     flexDirection: 'row',
@@ -1008,38 +1161,90 @@ const styles = StyleSheet.create({
   statusCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 16,
-    alignSelf: 'flex-start',
+    gap: 12,
+    padding: 16,
+    borderRadius: 14,
+    marginTop: 16,
+    marginBottom: 14,
     marginHorizontal: 20,
   },
+  statusIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   statusText: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 17,
+    fontWeight: '700',
   },
   dayStatusText: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  workedPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  workedPillValue: {
     fontSize: 14,
-    color: '#6B7280',
-    marginLeft: 8,
+    fontWeight: '800',
+  },
+  workedPillLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  timeSummaryRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginHorizontal: 20,
+    marginBottom: 14,
+  },
+  timeSummaryCard: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+  },
+  timeIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  timeSummaryLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  timeSummaryValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: 2,
   },
   detailsCard: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 24,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    marginBottom: 16,
     marginHorizontal: 20,
   },
   detailRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
   },
   detailIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#E5E7EB',
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
@@ -1060,11 +1265,13 @@ const styles = StyleSheet.create({
   imagesSection: {
     marginBottom: 24,
     marginHorizontal: 20,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
   },
   sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#111827',
+    fontSize: 15,
+    fontWeight: '700',
     marginBottom: 12,
   },
   imageRow: {
@@ -1112,16 +1319,27 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   noDataContainer: {
-    paddingVertical: 60,
+    paddingVertical: 40,
+    paddingHorizontal: 24,
     alignItems: 'center',
     marginHorizontal: 20,
+    marginTop: 20,
+    borderWidth: 1,
+    borderRadius: 16,
+  },
+  emptyIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   noDataText: {
-    fontSize: 16,
-    color: '#6B7280',
+    fontSize: 17,
+    fontWeight: '700',
     textAlign: 'center',
-    marginTop: 16,
-    marginBottom: 8,
+    marginTop: 14,
+    marginBottom: 6,
   },
   noDataSubtext: {
     fontSize: 14,

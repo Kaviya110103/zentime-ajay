@@ -313,9 +313,11 @@ public class PushNotificationService {
             if (response.statusCode() >= 400) {
                 logger.warn("Push notification failed: status={}, body={}", response.statusCode(), response.body());
             }
-        } catch (IOException | InterruptedException e) {
-            logger.warn("Push notification request failed.", e);
+        } catch (InterruptedException e) {
+            logger.warn("Push notification request interrupted.", e);
             Thread.currentThread().interrupt();
+        } catch (IOException e) {
+            logger.warn("Push notification request failed.", e);
         }
     }
 

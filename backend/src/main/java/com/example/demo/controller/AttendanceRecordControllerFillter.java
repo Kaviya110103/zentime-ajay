@@ -981,20 +981,22 @@ private int compareRecordMapsNewestFirst(Map<String, Object> left, Map<String, O
         return rightDate.compareTo(leftDate);
     }
     if (leftDate == null && rightDate != null) return 1;
-    if (leftDate != null) return -1;
+    if (leftDate != null && rightDate == null) return -1;
 
     LocalDateTime leftTime = left.get("timeIn") instanceof LocalDateTime time ? time : null;
     LocalDateTime rightTime = right.get("timeIn") instanceof LocalDateTime time ? time : null;
-    if (leftTime != null && rightTime != null) {
+    if (leftTime != null && rightTime != null && !leftTime.equals(rightTime)) {
         return rightTime.compareTo(leftTime);
     }
     if (leftTime == null && rightTime != null) return 1;
-    if (leftTime != null) return -1;
+    if (leftTime != null && rightTime == null) return -1;
     Long leftId = asLong(left.get("id"));
     Long rightId = asLong(right.get("id"));
     if (leftId != null && rightId != null) {
         return rightId.compareTo(leftId);
     }
+    if (leftId == null && rightId != null) return 1;
+    if (leftId != null && rightId == null) return -1;
     return 0;
 }
 

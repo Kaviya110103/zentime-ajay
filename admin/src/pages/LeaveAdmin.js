@@ -461,7 +461,13 @@ const AdminLeaveRequests = () => {
     }
 
     if (dateFilter) {
-      filtered = filtered.filter((request) => request.date === dateFilter);
+      filtered = filtered.filter((request) => {
+        if (!request.date) return false;
+        if (/^\d{2}\/\d{4}$/.test(dateFilter)) {
+          return request.date.endsWith(`/${dateFilter}`);
+        }
+        return request.date === dateFilter;
+      });
     }
 
     if (statusFilter !== "all") {
@@ -514,32 +520,72 @@ const AdminLeaveRequests = () => {
     )
   );
 
-  const renderDatePickerDialog = () => (
-    <Dialog open={showDatePicker} onClose={() => setShowDatePicker(false)}>
-      <DialogTitle>Select Date</DialogTitle>
-      <DialogContent>
-        <input
-          type="date"
-          value={selectedDate.toISOString().split("T")[0]}
-          onChange={(e) => {
-            handleDateChange(new Date(e.target.value));
-          }}
-          style={{
-            padding: "8px",
-            borderRadius: "8px",
-            border: "1px solid #ddd",
-            fontSize: "16px",
-            width: "100%",
-          }}
-        />
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={() => setShowDatePicker(false)} color="primary">
-          Close
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
+  const handleMonthChange = (monthValue) => {
+    if (monthValue && /^\d{4}-\d{2}$/.test(monthValue)) {
+      const [year, month] = monthValue.split("-");
+      setDateFilter(`${month}/${year}`);
+    }
+    setShowDatePicker(false);
+  };
+
+  const renderDatePickerDialog = () => {
+    const currentMonthValue = /^\d{2}\/\d{4}$/.test(dateFilter)
+      ? `${dateFilter.split("/")[1]}-${dateFilter.split("/")[0]}`
+      : `${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, "0")}`;
+    return (
+      <Dialog open={showDatePicker} onClose={() => setShowDatePicker(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Select Month & Year or Date</DialogTitle>
+        <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: "12px !important" }}>
+          <div>
+            <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>
+              Filter by Month &amp; Year
+            </Typography>
+            <input
+              type="month"
+              value={currentMonthValue}
+              onChange={(e) => handleMonthChange(e.target.value)}
+              style={{
+                padding: "8px",
+                borderRadius: "8px",
+                border: "1px solid #ddd",
+                fontSize: "16px",
+                width: "100%",
+              }}
+            />
+          </div>
+          <div>
+            <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>
+              Or Filter by Specific Date
+            </Typography>
+            <input
+              type="date"
+              value={selectedDate.toISOString().split("T")[0]}
+              onChange={(e) => {
+                if (e.target.value) {
+                  handleDateChange(new Date(e.target.value));
+                }
+              }}
+              style={{
+                padding: "8px",
+                borderRadius: "8px",
+                border: "1px solid #ddd",
+                fontSize: "16px",
+                width: "100%",
+              }}
+            />
+          </div>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => { setDateFilter(""); setShowDatePicker(false); }} color="inherit">
+            Clear
+          </Button>
+          <Button onClick={() => setShowDatePicker(false)} color="primary">
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+    );
+  };
 
   const renderFilters = () => (
     <FilterContainer>
