@@ -79,6 +79,8 @@ public class ClientController {
         private String username;
         private String tenantDbName;
         private String provisioningStatus;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private Boolean emailSent;
 
         public static ClientResponse fromEntity(Client c) {
             ClientResponse r = new ClientResponse();
@@ -119,6 +121,7 @@ public class ClientController {
         public String getUsername() { return username; }
         public String getTenantDbName() { return tenantDbName; }
         public String getProvisioningStatus() { return provisioningStatus; }
+        public Boolean getEmailSent() { return emailSent; }
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -163,10 +166,17 @@ public class ClientController {
                 saved.getCompanyCode()
         );
         emailDetails.setMessage(message);
-        emailService.sendEmail(emailDetails);
+        ClientResponse response = ClientResponse.fromEntity(saved);
+        try {
+            emailService.sendEmail(emailDetails);
+            response.emailSent = true;
+        } catch (Exception mailEx) {
+            log.warn("Client credential email failed for clientId={}", saved.getId(), mailEx);
+            response.emailSent = false;
+        }
 
         return ResponseEntity.created(URI.create("/api/clients/" + saved.getId()))
-                .body(ClientResponse.fromEntity(saved));
+                .body(response);
     }
 
     @PostMapping(path = "/login",

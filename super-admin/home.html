@@ -1440,7 +1440,11 @@
         });
         const body = await resp.json();
         if (resp.ok) {
-          showToast('Client created successfully');
+          if (body?.emailSent === false) {
+            showToast('Client created. Credentials email failed; share the credentials securely with the client.', true);
+          } else {
+            showToast('Client created successfully');
+          }
           fetchClients();
           return body;
         } else {
@@ -1597,9 +1601,11 @@
         }
       } else {
         // Create new client
-        await createClient(payload);
-        const modal = bootstrap.Modal.getInstance(document.getElementById('addClientModal'));
-        modal.hide();
+        const created = await createClient(payload);
+        if (created) {
+          const modal = bootstrap.Modal.getInstance(document.getElementById('addClientModal'));
+          modal.hide();
+        }
       }
     });
 
