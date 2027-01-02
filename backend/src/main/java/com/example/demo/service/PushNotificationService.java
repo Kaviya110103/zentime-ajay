@@ -94,6 +94,17 @@ public class PushNotificationService {
         }
     }
 
+    public void unregisterAdminToken(Long clientId, String token) {
+        String previousTenantDb = TenantContext.getTenantDb();
+        try {
+            TenantContext.clear();
+            adminTokenRepository.findByClientIdAndToken(clientId, token)
+                    .ifPresent(adminTokenRepository::delete);
+        } finally {
+            restoreTenantContext(previousTenantDb);
+        }
+    }
+
     public void notifyAnnouncement(Announcement announcement) {
         if (announcement == null) return;
         String title = announcement.getTitle() == null || announcement.getTitle().isBlank()
@@ -302,9 +313,11 @@ public class PushNotificationService {
             if (response.statusCode() >= 400) {
                 logger.warn("Push notification failed: status={}, body={}", response.statusCode(), response.body());
             }
-        } catch (IOException | InterruptedException e) {
-            logger.warn("Push notification request failed.", e);
+        } catch (InterruptedException e) {
+            logger.warn("Push notification request interrupted.", e);
             Thread.currentThread().interrupt();
+        } catch (IOException e) {
+            logger.warn("Push notification request failed.", e);
         }
     }
 

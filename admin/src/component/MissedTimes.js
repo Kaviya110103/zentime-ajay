@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Card, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Card, DatePicker, Select, Space, Table, Tag, Typography, message } from "antd";
 import {
   CalendarOutlined,
   ClockCircleOutlined,
@@ -20,7 +20,17 @@ const formatDate = (value) => {
 };
 
 const formatTime = (value) => {
-  const parsed = moment(value, ["HH:mm:ss", "HH:mm"], true);
+  const parsed = moment(
+    value,
+    [
+      "HH:mm:ss",
+      "HH:mm",
+      "DD-MM-YYYY HH:mm:ss",
+      "DD/MM/YYYY HH:mm:ss",
+      "YYYY-MM-DD HH:mm:ss",
+    ],
+    true
+  );
   return parsed.isValid() ? parsed.format("hh:mm A") : "-";
 };
 
@@ -29,6 +39,7 @@ const MissedTimeoutPage = () => {
   const [branches, setBranches] = useState([]);
   const [branchFilter, setBranchFilter] = useState("all");
   const [employeeFilter, setEmployeeFilter] = useState("all");
+  const [monthFilter, setMonthFilter] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const loadRecords = useCallback(async () => {
@@ -88,9 +99,15 @@ const MissedTimeoutPage = () => {
   }, [records]);
 
   const filteredRecords = useMemo(() => {
-    if (employeeFilter === "all") return records;
-    return records.filter((record) => String(record.employeeId) === employeeFilter);
-  }, [employeeFilter, records]);
+    return records.filter((record) => {
+      const employeeMatches =
+        employeeFilter === "all" || String(record.employeeId) === employeeFilter;
+      const attendanceDate = moment(record.attendanceDate, ["YYYY-MM-DD", "DD/MM/YYYY"], true);
+      const monthMatches = !monthFilter ||
+        (attendanceDate.isValid() && attendanceDate.isSame(monthFilter, "month"));
+      return employeeMatches && monthMatches;
+    });
+  }, [employeeFilter, monthFilter, records]);
 
   useEffect(() => {
     if (
@@ -167,7 +184,7 @@ const MissedTimeoutPage = () => {
       <section className="clockout-header">
         <div>
           <Title level={3}>Clock-Out Request Report</Title>
-          <Text>Pending requests and submitted clock-out history in one report.</Text>
+          <Text>Historical employee-submitted clock-out records.</Text>
         </div>
       </section>
 
@@ -194,6 +211,15 @@ const MissedTimeoutPage = () => {
               { value: "all", label: "All employees" },
               ...employeeOptions,
             ]}
+          />
+          <DatePicker
+            picker="month"
+            value={monthFilter}
+            onChange={setMonthFilter}
+            allowClear
+            placeholder="MMMM/YYYY"
+            format="MMMM/YYYY"
+            style={{ width: 190 }}
           />
         </Space>
       </section>

@@ -9,6 +9,7 @@ import AttendanaceRecords from './pages/AttendanaceRecords.js';
 import Announcements from './pages/Announcements.js';
 import Missedtimes from './pages/MissedTimes.js';
 import Payroll from './pages/Payroll.js';
+import MonthlyAttendanceReport from './pages/MonthlyAttendanceReport';
 import Notifications from './pages/Notifications.js';
 import LocationSet from './pages/LocationSet.js';
 import LocationRequests from './pages/LocationRequests.js';
@@ -138,6 +139,7 @@ function App() {
           <Route path="Payroll" element={
             protectedPage(<Payroll />)
           } />
+          <Route path="Report" element={protectedPage(<MonthlyAttendanceReport />)} />
 
           <Route path="Notifications" element={
             protectedPage(<Notifications />)

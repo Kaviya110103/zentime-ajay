@@ -34,6 +34,7 @@ const LocationTest = ({
   watchMode = 'continuous',
 }: Props) => {
   const [locations, setLocations] = useState<LocationDto[]>([]);
+  const [locationsReady, setLocationsReady] = useState(false);
   const [userLocation, setUserLocation] = useState<Location.LocationObjectCoords | null>(null);
   const [status, setStatus] = useState<'Unknown' | 'Active' | 'Inactive'>('Unknown');
   const [userAddress, setUserAddress] = useState<string | null>(null);
@@ -46,6 +47,7 @@ const LocationTest = ({
 
   useEffect(() => {
     const fetchLocations = async () => {
+      setLocationsReady(false);
       if (!clientId) {
         setLocations([]);
         return;
@@ -54,9 +56,10 @@ const LocationTest = ({
       try {
         const res = await axios.get(
           buildApiUrl('/api/locations'),
-          { params: withClientId({}, clientId) }
+          { params: withClientId({}, clientId), timeout: 10000 }
         );
         setLocations(Array.isArray(res.data) ? res.data : []);
+        setLocationsReady(true);
       } catch (error) {
         console.warn('Branch location lookup failed:', (error as any)?.message || error);
         setLocations([]);
@@ -65,7 +68,7 @@ const LocationTest = ({
     };
 
     fetchLocations();
-  }, [clientId]);
+  }, [clientId, retryKey]);
 
   const getDistanceInMeters = useCallback(
     (lat1: number, lon1: number, lat2: number, lon2: number) => {
@@ -110,7 +113,7 @@ const LocationTest = ({
         }
       }
 
-      const nextStatus: 'Active' | 'Inactive' = insideAnyZone ? 'Active' : 'Inactive';
+      const nextStatus: 'Active' | 'Inactive' | 'Unknown' = locations.length === 0 ? 'Unknown' : insideAnyZone ? 'Active' : 'Inactive';
       setStatus(nextStatus);
       setNearestLocation(matchedZone);
       onStatusChange?.(nextStatus);
@@ -145,7 +148,7 @@ const LocationTest = ({
       }
 
       if (locations.length === 0) {
-        setLocationMessage('No branch zone configured for your account. Submit location request to continue.');
+        setLocationMessage('No branch location configured. Please contact your administrator.');
       } else {
         setLocationMessage('You are outside assigned branch location.');
       }
@@ -154,6 +157,7 @@ const LocationTest = ({
   );
 
   useEffect(() => {
+    if (!locationsReady) return;
     let sub: Location.LocationSubscription | null = null;
     let intervalId: ReturnType<typeof setInterval> | null = null;
     let cancelled = false;
@@ -180,9 +184,10 @@ const LocationTest = ({
           return;
         }
 
-        const current = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
+        const current = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Location timed out')), 15000)),
+        ]);
 
         if (!cancelled) {
           await evaluateLocation(current.coords);
@@ -242,7 +247,7 @@ const LocationTest = ({
         }
       }
     };
-  }, [evaluateLocation, onAddressChange, onCoordsChange, onStatusChange, retryKey, watchMode]);
+  }, [evaluateLocation, onAddressChange, onCoordsChange, onStatusChange, retryKey, watchMode, locationsReady]);
 
   const openDirections = () => {
     if (!nearestLocation) return;

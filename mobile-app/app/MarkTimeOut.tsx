@@ -5,13 +5,15 @@ import { BlurView } from 'expo-blur';
 import { CameraMode, CameraType, CameraView, useCameraPermissions } from "expo-camera";
 import { Image } from "expo-image";
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useRef, useState, useContext, useEffect } from "react";
+import React, { useRef, useState, useContext, useEffect, useCallback } from "react";
 import { Alert, Dimensions, Modal, Platform, StyleSheet, TextInput, TouchableOpacity, View, ActivityIndicator } from 'react-native';
 import { AppText as Text } from '../components/AppTypography';
 import * as ImageManipulator from 'expo-image-manipulator';
+import * as Location from 'expo-location';
 import { router, useLocalSearchParams } from 'expo-router';
 import { EmployeeContext } from "../context/EmployeeContext";
 import { buildApiUrl } from "../lib/api";
+import LocationTest from './LocationTest';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -26,11 +28,23 @@ export default function MarkTimeOutScreen() {
   const { employee } = useContext(EmployeeContext);
   const companyCode = employee?.companyCode;
   const clientId = employee?.clientId;
-  const { recordId } = useLocalSearchParams();
+  const { recordId, shiftEnd } = useLocalSearchParams();
   const [cameraReady, setCameraReady] = useState(false);
   const [overtimeReason, setOvertimeReason] = useState("");
   const [reasonModalVisible, setReasonModalVisible] = useState(false);
   const reasonResolver = useRef<((reason: string | null) => void) | null>(null);
+  const [locationReason, setLocationReason] = useState('');
+  const [locationModalVisible, setLocationModalVisible] = useState(false);
+  const [locationConfirmed, setLocationConfirmed] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<'Active' | 'Inactive' | 'Unknown'>('Unknown');
+  const [locationCoords, setLocationCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const lastLocationFix = useRef<{ latitude: number; longitude: number; recordedAt: number } | null>(null);
+  const handleLocationCoords = useCallback((coords: { latitude: number; longitude: number } | null) => {
+    lastLocationFix.current = coords ? { ...coords, recordedAt: Date.now() } : null;
+    setLocationCoords(coords);
+  }, []);
+  const [confirmedLocationReason, setConfirmedLocationReason] = useState('');
+  const locationResolver = useRef<((reason: string | null) => void) | null>(null);
   const showWebAwareAlert = (title: string, body: string) => {
     if (Platform.OS === "web" && typeof window !== "undefined" && typeof window.alert === "function") {
       window.alert(`${title}\n\n${body}`);
@@ -40,11 +54,48 @@ export default function MarkTimeOutScreen() {
   };
 
   useEffect(() => {
-    // Request permissions on mount
-    if (!permission?.granted) {
+    if (locationConfirmed && permission && !permission.granted && permission.canAskAgain) {
       requestPermission();
     }
-  }, []);
+  }, [locationConfirmed, permission?.granted]);
+
+  useEffect(() => {
+    if (locationConfirmed || locationStatus !== 'Active' || !locationCoords) return;
+    const timer = setTimeout(() => {
+      setConfirmedLocationReason('');
+      setLocationConfirmed(true);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [locationConfirmed, locationStatus, locationCoords]);
+
+  if (!locationConfirmed) {
+    return (
+      <View style={styles.locationScreen}>
+        <Text style={styles.locationTitle}>Checking Clock-Out Location</Text>
+        <View style={styles.locationMap}>
+          <LocationTest onStatusChange={setLocationStatus} onCoordsChange={handleLocationCoords} inModal />
+        </View>
+        {locationStatus === 'Inactive' && locationCoords && (
+          <TextInput style={styles.reasonInput} value={locationReason} onChangeText={setLocationReason}
+            placeholder="Reason for clocking out from a different location" multiline maxLength={980}
+            accessibilityLabel="Location request reason" />
+        )}
+        {locationStatus === 'Active' && <Text style={styles.reasonHelp}>Location detected. Opening camera...</Text>}
+        {locationStatus === 'Inactive' && locationCoords && (
+          <TouchableOpacity
+            style={[styles.locationConfirm, !locationReason.trim() && styles.disabledButton]}
+            disabled={!locationReason.trim()}
+            onPress={() => { setConfirmedLocationReason(locationReason.trim()); setLocationConfirmed(true); }}
+            accessibilityRole="button" accessibilityLabel="Continue with location request">
+            <Text style={styles.submitButtonText}>Continue</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity style={styles.reasonCancel} onPress={() => router.back()} accessibilityRole="button">
+          <Text style={styles.reasonCancelText}>Cancel</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   if (!permission) return null;
 
@@ -138,15 +189,38 @@ export default function MarkTimeOutScreen() {
     setUploading(true);
 
     try {
-      const checkResponse = await fetch(
+      const locationPermission = await Location.requestForegroundPermissionsAsync();
+      if (!locationPermission.granted) {
+        showWebAwareAlert('Location required', 'Allow location access to mark time-out.');
+        return;
+      }
+      const recentFix = lastLocationFix.current;
+      let coords: { latitude: number; longitude: number };
+      if (recentFix && Date.now() - recentFix.recordedAt <= 30000) {
+        coords = recentFix;
+      } else {
+        const position = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Location timed out. Enable GPS and retry.')), 15000)),
+        ]);
+        coords = position.coords;
+      }
+      const checkController = new AbortController();
+      const checkTimeout = setTimeout(() => checkController.abort(), 10000);
+      let checkResponse: Response;
+      try {
+      checkResponse = await fetch(
         buildApiUrl(`/api/attendance/check-record`, {
           clientId,
           query: {
             employeeId: employee.id,
             recordId: recordId.toString(),
           },
-        })
+        }), { signal: checkController.signal }
       );
+      } finally {
+        clearTimeout(checkTimeout);
+      }
       if (!checkResponse.ok) {
         showWebAwareAlert("Error", "Attendance record expired. Please refresh and try again.");
         router.replace("/MarkAttendance");
@@ -155,8 +229,11 @@ export default function MarkTimeOutScreen() {
 
       const formData = new FormData();
       formData.append("recordId", recordId.toString());
+      formData.append('latitude', String(coords.latitude));
+      formData.append('longitude', String(coords.longitude));
+      if (confirmedLocationReason) formData.append('locationReason', confirmedLocationReason);
 
-      const shiftEndMinutes = parseTimeStringToMinutes(employee?.shiftEndTime);
+      const shiftEndMinutes = parseTimeStringToMinutes(typeof shiftEnd === 'string' ? shiftEnd : employee?.shiftEndTime);
       const now = new Date();
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
       const effectiveShiftEndMinutes = shiftEndMinutes ?? (19 * 60);
@@ -196,20 +273,33 @@ export default function MarkTimeOutScreen() {
         });
       }
 
-      const abortController = new AbortController();
-      const timeoutId = setTimeout(() => abortController.abort(), 30000);
-      let response: Response;
-      try {
-        response = await fetch(buildApiUrl(`/api/attendance/mark-time-out`, { clientId }), {
+      const sendClockOut = async () => {
+        const abortController = new AbortController();
+        const timeoutId = setTimeout(() => abortController.abort(), 30000);
+        try {
+          return await fetch(buildApiUrl(`/api/attendance/mark-time-out`, { clientId }), {
           method: "POST",
           body: formData,
           signal: abortController.signal,
         });
-      } finally {
-        clearTimeout(timeoutId);
-      }
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      };
 
-      const responseText = await response.text();
+      let response = await sendClockOut();
+      let responseText = await response.text();
+      if (response.status === 403 && responseText === 'OUTSIDE_LOCATION_REASON_REQUIRED') {
+        const reason = await new Promise<string | null>((resolve) => {
+          setLocationReason('');
+          locationResolver.current = resolve;
+          setLocationModalVisible(true);
+        });
+        if (!reason) return;
+        formData.set('locationReason', reason);
+        response = await sendClockOut();
+        responseText = await response.text();
+      }
       
       if (response.ok) {
         setUri(null);
@@ -218,7 +308,7 @@ export default function MarkTimeOutScreen() {
         throw new Error(responseText || "Upload failed");
       }
     } catch (error: any) {
-      console.error("Upload error:", error);
+      console.warn("Clock-out upload failed:", error?.message || error);
       if (error?.name === "AbortError") {
         showWebAwareAlert("Timeout", "Upload is taking too long. Please retry.");
       } else {
@@ -389,6 +479,19 @@ export default function MarkTimeOutScreen() {
   return (
     <>
       {uri ? renderPicture() : renderCamera()}
+      <Modal visible={locationModalVisible} transparent animationType="fade" onRequestClose={() => { setLocationModalVisible(false); locationResolver.current?.(null); locationResolver.current = null; }}>
+        <View style={styles.reasonOverlay}>
+          <View style={styles.reasonCard}>
+            <Text style={styles.reasonTitle}>Location Request</Text>
+            <Text style={styles.reasonHelp}>You are outside the assigned location. Enter a reason to mark time-out and notify admin.</Text>
+            <TextInput style={styles.reasonInput} value={locationReason} onChangeText={setLocationReason} placeholder="Reason for clocking out from a different location" multiline maxLength={980} accessibilityLabel="Location request reason" />
+            <View style={styles.reasonActions}>
+              <TouchableOpacity style={styles.reasonCancel} onPress={() => { setLocationModalVisible(false); locationResolver.current?.(null); locationResolver.current = null; }}><Text style={styles.reasonCancelText}>Cancel</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.reasonSubmit, !locationReason.trim() && styles.disabledButton]} disabled={!locationReason.trim()} onPress={() => { setLocationModalVisible(false); locationResolver.current?.(locationReason.trim()); locationResolver.current = null; }}><Text style={styles.reasonSubmitText}>Submit</Text></TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
       <Modal visible={reasonModalVisible} transparent animationType="fade" onRequestClose={() => closeReasonModal(null)}>
         <View style={styles.reasonOverlay}>
           <View style={styles.reasonCard}>
@@ -427,6 +530,10 @@ export default function MarkTimeOutScreen() {
 }
 
 const styles = StyleSheet.create({
+  locationScreen: { flex: 1, backgroundColor: '#fff', padding: 20, paddingTop: 50, gap: 12 },
+  locationTitle: { fontSize: 21, fontWeight: '700', color: '#351153' },
+  locationMap: { flex: 1 },
+  locationConfirm: { backgroundColor: '#351153', padding: 16, borderRadius: 8, alignItems: 'center' },
   reasonOverlay: {
     flex: 1,
     justifyContent: 'center',

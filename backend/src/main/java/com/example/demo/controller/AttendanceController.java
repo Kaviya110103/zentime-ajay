@@ -7,6 +7,7 @@ import com.example.demo.MODELS.Employee;
 import com.example.demo.MODELS.EmployeeAdditionalWorkingDay;
 import com.example.demo.MODELS.LeavePermission;
 import com.example.demo.MODELS.Location;
+import com.example.demo.MODELS.LocationRequest;
 import com.example.demo.MODELS.MissedTimeoutSubmission;
 import com.example.demo.MODELS.OvertimeRequest;
 import com.example.demo.MODELS.OvertimeRequestStatus;
@@ -14,6 +15,7 @@ import com.example.demo.repo.AttendanceRecordRepository;
 import com.example.demo.repo.EmployeeRepository;
 import com.example.demo.repo.LeavePermissionRepository;
 import com.example.demo.repo.LocationRepository;
+import com.example.demo.repo.LocationRequestRepository;
 import com.example.demo.repo.MissedTimeoutSubmissionRepository;
 import com.example.demo.repo.OvertimeRequestRepository;
 import com.example.demo.service.AttendanceMetricsService;
@@ -90,6 +92,8 @@ private AttendanceSchedulerService attendanceSchedulerService;
 private ShiftResolverService shiftResolverService;
 @Autowired
 private LocationRepository locationRepository;
+@Autowired
+private LocationRequestRepository locationRequestRepository;
 
    @Autowired
     private AttendanceService attendanceService;
@@ -366,35 +370,12 @@ public List<Map<String, Object>> getMissedTimeoutSubmissions(
     int responseLimit = clampClockOutReportLimit(limit);
     Pageable page = PageRequest.of(0, responseLimit);
     String normalizedBranch = requestFilterService.normalizeBranch(branch);
-    List<Object[]> pendingRows = attendanceRecordRepository.findMissedTimeoutRows(
-            "Present",
-            clientId,
-            normalizedBranch,
-            page);
     List<Object[]> rows = missedTimeoutSubmissionRepository.findSubmittedReportRows(
             clientId,
             normalizedBranch,
             page);
     List<Map<String, Object>> result = new ArrayList<>();
     Set<Long> attendanceIdsWithNewSubmission = new HashSet<>();
-
-    for (Object[] row : pendingRows) {
-        Map<String, Object> reportRow = new LinkedHashMap<>();
-        reportRow.put("submissionId", "pending-" + row[0]);
-        reportRow.put("attendanceId", row[0]);
-        reportRow.put("employeeId", row[1]);
-        reportRow.put("firstName", row[2]);
-        reportRow.put("lastName", row[3]);
-        reportRow.put("mobile", row[4]);
-        reportRow.put("branch", row[5]);
-        reportRow.put("position", row[6]);
-        reportRow.put("attendanceDate", row[7]);
-        reportRow.put("clockOutTime", null);
-        reportRow.put("reason", "Awaiting employee missed time-out submission.");
-        reportRow.put("submittedAt", null);
-        reportRow.put("requestStatus", "PENDING");
-        result.add(reportRow);
-    }
 
     for (Object[] row : rows) {
         Map<String, Object> reportRow = new LinkedHashMap<>();
@@ -411,7 +392,9 @@ public List<Map<String, Object>> getMissedTimeoutSubmissions(
         reportRow.put("reason", row[10]);
         reportRow.put("submittedAt", row[11]);
         reportRow.put("requestStatus", "SUBMITTED");
-        result.add(reportRow);
+        if (isHistoricalClockOutReportRow(reportRow)) {
+            result.add(reportRow);
+        }
         Long attendanceId = asLong(row[1]);
         if (attendanceId != null) {
             attendanceIdsWithNewSubmission.add(attendanceId);
@@ -445,7 +428,9 @@ public List<Map<String, Object>> getMissedTimeoutSubmissions(
         reportRow.put("reason", row[8]);
         reportRow.put("submittedAt", null);
         reportRow.put("requestStatus", "HISTORICAL");
-        result.add(reportRow);
+        if (isHistoricalClockOutReportRow(reportRow)) {
+            result.add(reportRow);
+        }
     }
     return result;
 }
@@ -728,12 +713,16 @@ public ResponseEntity<String> markTimeIn(
     }
     // Endpoint to mark time-out with image
     @PostMapping("/mark-time-out")  // worked
+    @Transactional
     public ResponseEntity<String> markTimeOut(
             @RequestParam Long recordId,
             @RequestParam MultipartFile imageOut,
             @RequestParam(required = false) Boolean overtimeApproved,
             @RequestParam(required = false) Boolean overtimeRequested,
-            @RequestParam(required = false) String overtimeReason) {
+            @RequestParam(required = false) String overtimeReason,
+            @RequestParam(required = false) Double latitude,
+            @RequestParam(required = false) Double longitude,
+            @RequestParam(required = false) String locationReason) {
         long started = System.nanoTime();
         schemaMaintenanceService.ensureEmployeeSchema();
         Optional<AttendanceRecord> optionalRecord = attendanceRecordRepository.findById(recordId);
@@ -743,6 +732,17 @@ public ResponseEntity<String> markTimeIn(
             Long employeeId = recordEmployee == null ? null : recordEmployee.getId();
             Long recordClientId = recordEmployee == null ? null : recordEmployee.getClientId();
             try {
+                if (latitude == null || longitude == null || !Double.isFinite(latitude) || !Double.isFinite(longitude)
+                        || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || recordClientId == null) {
+                    return ResponseEntity.badRequest().body("Valid current location is required for clock-out.");
+                }
+                boolean outside = !isInsideAnyBranchLocation(latitude, longitude, recordClientId);
+                if (outside && (locationReason == null || locationReason.trim().isEmpty())) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("OUTSIDE_LOCATION_REASON_REQUIRED");
+                }
+                if (locationReason != null && locationReason.trim().length() > 980) {
+                    return ResponseEntity.badRequest().body("Location reason is too long.");
+                }
                 if (Boolean.TRUE.equals(overtimeRequested)
                         && (overtimeReason == null || overtimeReason.trim().isEmpty())) {
                     LOGGER.warn("event=TIME_OUT_FAILED correlationId={} reason=OVERTIME_REASON_MISSING attendanceRecordId={} employeeId={} clientId={} attendanceDate={} status=400 durationMs={}",
@@ -773,6 +773,19 @@ public ResponseEntity<String> markTimeIn(
                     record.setImageOut(imageOut.getBytes());
                 }
                 attendanceRecordRepository.save(record);
+
+                if (outside) {
+                    LocationRequest request = new LocationRequest();
+                    request.setEmployee(recordEmployee);
+                    request.setAttendanceRecord(record);
+                    request.setCurrentLatitude(latitude);
+                    request.setCurrentLongitude(longitude);
+                    request.setCurrentAddress(latitude + ", " + longitude);
+                    request.setReason("Clock-out: " + locationReason.trim());
+                    request.setStatus("pending");
+                    request.setRequestedAt(now);
+                    locationRequestRepository.save(request);
+                }
 
                 if (Boolean.TRUE.equals(overtimeRequested)) {
                     Employee employee = record.getEmployee();
@@ -1995,6 +2008,14 @@ private LocalDate parseDashboardRecordDate(String rawDate) {
         }
     }
     return null;
+}
+
+private boolean isHistoricalClockOutReportRow(Map<String, Object> reportRow) {
+    Object attendanceDate = reportRow.get("attendanceDate");
+    LocalDate recordDate = attendanceDate instanceof LocalDate
+            ? (LocalDate) attendanceDate
+            : parseDashboardRecordDate(String.valueOf(attendanceDate));
+    return recordDate != null && recordDate.isBefore(LocalDate.now());
 }
 
 private List<AttendanceRecord> findRecordsByDateFlexible(LocalDate date) {
