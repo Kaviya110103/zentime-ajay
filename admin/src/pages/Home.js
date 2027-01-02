@@ -29,7 +29,6 @@ import TotalEmployee from "../component/TotalEmployee";
 import OnTime from "./OnTime.js";
 import LateArrival from "./LateArrival";
 import TodayAbsent from "../component/TodayAbsent";
-import MissedTimes from "./MissedTimes";
 import Notifications from "./Notifications.js";
 import "./Home.css";
 
@@ -48,7 +47,6 @@ export default function Home() {
   const [isLaptop, setIsLaptop] = useState(window.innerWidth >= 1024 && window.innerWidth < 1440);
   const [isDesktop, setIsDesktop] = useState(window.innerWidth >= 1440);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [missedTimesData, setMissedTimesData] = useState([]);
   const [notificationCount, setNotificationCount] = useState(0);
   const [missedTimeoutCount, setMissedTimeoutCount] = useState(0);
   const [showLimitAlertModal, setShowLimitAlertModal] = useState(false);
@@ -209,22 +207,6 @@ export default function Home() {
   }, [client?.id]);
 
   useEffect(() => {
-    if (
-      selectedIndex !== null &&
-      cardData[selectedIndex]?.label === "Clockout Request"
-    ) {
-      axiosGetWithFallback(appendDashboardParams("/api/attendance/missed-timeout", { limit: 50 }))
-        .then((response) => {
-          setMissedTimesData(response.data);
-        })
-        .catch((error) => {
-          setMissedTimesData([]);
-          console.error("Error fetching missed times:", error);
-        });
-    }
-  }, [selectedIndex]);
-
-  useEffect(() => {
     const timer = setInterval(() => {
       const now = new Date();
       const time = now.toLocaleTimeString([], {
@@ -246,6 +228,22 @@ export default function Home() {
 
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("admin-dashboard-detail", {
+        detail: { open: selectedIndex !== null },
+      })
+    );
+
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent("admin-dashboard-detail", {
+          detail: { open: false },
+        })
+      );
+    };
+  }, [selectedIndex]);
 
   const canNavigateToAddEmployee = async () => {
     if (!client?.id) {
@@ -314,7 +312,6 @@ export default function Home() {
       bottomText: "Timely action keeps things on track",
       statusColor: "#2196F3",
       showOnMobile: false,
-      component: <MissedTimes data={missedTimesData} />,
     },
     {
       count: attendanceSummary.presentToday,
@@ -418,6 +415,13 @@ export default function Home() {
   };
 
   const handleCardClick = (index) => {
+    if (cardData[index]?.label === "Clockout Request") {
+      navigate("/MissedTimes");
+      if (isMobile) {
+        setSidebarOpen(false);
+      }
+      return;
+    }
     setSelectedIndex(index);
   };
 

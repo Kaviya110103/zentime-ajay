@@ -27,6 +27,7 @@ import com.example.demo.MODELS.Client;
 import com.example.demo.MODELS.EmailDetails;
 import com.example.demo.service.ClientService;
 import com.example.demo.service.EmailService;
+import com.example.demo.service.PushNotificationService;
 
 import jakarta.validation.Valid;
 
@@ -38,13 +39,16 @@ public class ClientController {
     private final ClientService clientService;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
+    private final PushNotificationService pushNotificationService;
 
     public ClientController(ClientService clientService,
                             PasswordEncoder passwordEncoder,
-                            EmailService emailService) {
+                            EmailService emailService,
+                            PushNotificationService pushNotificationService) {
         this.clientService = clientService;
         this.passwordEncoder = passwordEncoder;
         this.emailService = emailService;
+        this.pushNotificationService = pushNotificationService;
     }
 
     public static class ClientLoginRequest {
@@ -75,6 +79,8 @@ public class ClientController {
         private String username;
         private String tenantDbName;
         private String provisioningStatus;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private Boolean emailSent;
 
         public static ClientResponse fromEntity(Client c) {
             ClientResponse r = new ClientResponse();
@@ -115,6 +121,7 @@ public class ClientController {
         public String getUsername() { return username; }
         public String getTenantDbName() { return tenantDbName; }
         public String getProvisioningStatus() { return provisioningStatus; }
+        public Boolean getEmailSent() { return emailSent; }
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -159,10 +166,17 @@ public class ClientController {
                 saved.getCompanyCode()
         );
         emailDetails.setMessage(message);
-        emailService.sendEmail(emailDetails);
+        ClientResponse response = ClientResponse.fromEntity(saved);
+        try {
+            emailService.sendEmail(emailDetails);
+            response.emailSent = true;
+        } catch (Exception mailEx) {
+            log.warn("Client credential email failed for clientId={}", saved.getId(), mailEx);
+            response.emailSent = false;
+        }
 
         return ResponseEntity.created(URI.create("/api/clients/" + saved.getId()))
-                .body(ClientResponse.fromEntity(saved));
+                .body(response);
     }
 
     @PostMapping(path = "/login",
@@ -292,6 +306,31 @@ public class ClientController {
             response.put("message", "Client not found");
             return ResponseEntity.status(404).body(response);
         }
+    }
+
+    @PostMapping(path = "/{id:\\d+}/push-token", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> registerAdminPushToken(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> payload) {
+        String token = payload == null ? null : payload.get("token");
+        if (token == null || token.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "token is required"));
+        }
+        if (clientService.getById(id).isEmpty()) {
+            return ResponseEntity.status(404).body(Map.of("message", "Client not found"));
+        }
+        pushNotificationService.registerAdminToken(id, token);
+        return ResponseEntity.ok(Map.of("message", "Admin push token registered"));
+    }
+
+    @DeleteMapping(path = "/{id:\\d+}/push-token", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> unregisterAdminPushToken(@PathVariable Long id, @RequestBody Map<String, String> payload) {
+        String token = payload == null ? null : payload.get("token");
+        if (token == null || token.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "token is required"));
+        }
+        pushNotificationService.unregisterAdminToken(id, token);
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/{id:\\d+}")

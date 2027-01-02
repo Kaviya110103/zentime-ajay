@@ -24,11 +24,15 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import com.example.demo.MODELS.AttendanceRecord;
 import com.example.demo.MODELS.Employee;
+import com.example.demo.MODELS.Location;
+import com.example.demo.MODELS.LocationRequest;
 import com.example.demo.controller.AttendanceController;
 import com.example.demo.repo.AttendanceRecordRepository;
 import com.example.demo.repo.EmployeeRepository;
 import com.example.demo.repo.LeavePermissionRepository;
 import com.example.demo.repo.LocationRepository;
+import com.example.demo.repo.LocationRequestRepository;
+import com.example.demo.repo.MissedTimeoutSubmissionRepository;
 import com.example.demo.repo.OvertimeRequestRepository;
 import com.example.demo.service.AdditionalWorkingDayService;
 import com.example.demo.service.AttendanceClassificationService;
@@ -53,6 +57,9 @@ class AttendanceControllerFlowTest {
     private AttendanceClassificationService attendanceClassificationService;
     private AdditionalWorkingDayService additionalWorkingDayService;
     private RequestFilterService requestFilterService;
+    private MissedTimeoutSubmissionRepository missedTimeoutSubmissionRepository;
+    private LocationRepository locationRepository;
+    private LocationRequestRepository locationRequestRepository;
 
     @BeforeEach
     void setUp() {
@@ -65,6 +72,7 @@ class AttendanceControllerFlowTest {
         attendanceClassificationService = mock(AttendanceClassificationService.class);
         additionalWorkingDayService = mock(AdditionalWorkingDayService.class);
         requestFilterService = mock(RequestFilterService.class);
+        missedTimeoutSubmissionRepository = mock(MissedTimeoutSubmissionRepository.class);
 
         ReflectionTestUtils.setField(controller, "employeeRepository", employeeRepository);
         ReflectionTestUtils.setField(controller, "employeeService", employeeService);
@@ -75,11 +83,24 @@ class AttendanceControllerFlowTest {
         ReflectionTestUtils.setField(controller, "requestFilterService", requestFilterService);
         ReflectionTestUtils.setField(controller, "attendanceSchedulerService", mock(AttendanceSchedulerService.class));
         ReflectionTestUtils.setField(controller, "shiftResolverService", shiftResolverService);
-        ReflectionTestUtils.setField(controller, "locationRepository", mock(LocationRepository.class));
+        locationRepository = mock(LocationRepository.class);
+        locationRequestRepository = mock(LocationRequestRepository.class);
+        ReflectionTestUtils.setField(controller, "locationRepository", locationRepository);
+        ReflectionTestUtils.setField(controller, "locationRequestRepository", locationRequestRepository);
+        Location zone = new Location();
+        zone.setLatitude(11.0);
+        zone.setLongitude(77.0);
+        zone.setRadius(100);
+        when(locationRepository.findByClientId(1L)).thenReturn(List.of(zone));
         ReflectionTestUtils.setField(controller, "attendanceService", mock(AttendanceService.class));
         ReflectionTestUtils.setField(controller, "attendanceRecordRepository", attendanceRecordRepository);
         ReflectionTestUtils.setField(controller, "schemaMaintenanceService", mock(SchemaMaintenanceService.class));
         ReflectionTestUtils.setField(controller, "overtimeRequestRepository", overtimeRequestRepository);
+        ReflectionTestUtils.setField(controller, "missedTimeoutSubmissionRepository", missedTimeoutSubmissionRepository);
+
+        when(missedTimeoutSubmissionRepository
+                .countByEmployeeIdAndSubmittedAtGreaterThanEqualAndSubmittedAtLessThan(any(), any(), any()))
+                .thenReturn(0L);
 
         when(shiftResolverService.resolve(any(Employee.class), any(LocalDate.class), any()))
                 .thenReturn(new ShiftResolverService.ShiftResolution(
@@ -116,6 +137,7 @@ class AttendanceControllerFlowTest {
         String yesterday = LocalDate.now().minusDays(1).format(DB_DATE);
         AttendanceRecord yesterdayRecord = record(100L, employee, yesterday);
         yesterdayRecord.setAttendanceStatus("Present");
+        yesterdayRecord.setTimeIn(LocalDateTime.of(LocalDate.now().minusDays(1), LocalTime.of(9, 0)));
         yesterdayRecord.setTimeOut(null);
         yesterdayRecord.setTimoutReason(null);
 
@@ -178,7 +200,7 @@ class AttendanceControllerFlowTest {
                 new MockMultipartFile("imageOut", "tiny.jpg", "image/jpeg", new byte[] {9}),
                 false,
                 false,
-                null);
+                null, 11.0, 77.0, null);
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(record.getTimeOut()).isNotNull();
@@ -199,11 +221,43 @@ class AttendanceControllerFlowTest {
                 new MockMultipartFile("imageOut", "tiny.jpg", "image/jpeg", new byte[] {9}),
                 false,
                 false,
-                null);
+                null, 11.0, 77.0, null);
 
         assertThat(response.getStatusCode().is4xxClientError()).isTrue();
         assertThat(record.getTimeOut()).isNull();
         verify(attendanceRecordRepository, never()).save(any());
+    }
+
+    @Test
+    void outsideClockOutRequiresReasonAndRecordsRequest() {
+        Employee employee = employee(14L, 1L);
+        AttendanceRecord record = record(3253L, employee, LocalDate.now().format(DB_DATE));
+        record.setTimeIn(LocalDateTime.now().minusHours(8));
+        when(attendanceRecordRepository.findById(3253L)).thenReturn(Optional.of(record));
+        MockMultipartFile image = new MockMultipartFile("imageOut", "tiny.jpg", "image/jpeg", new byte[] {9});
+
+        ResponseEntity<String> rejected = controller.markTimeOut(3253L, image, false, false, null, 12.0, 77.0, null);
+        assertThat(rejected.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(record.getTimeOut()).isNull();
+        verify(attendanceRecordRepository, never()).save(any());
+
+        ResponseEntity<String> accepted = controller.markTimeOut(3253L, image, false, false, null, 12.0, 77.0, "Client visit");
+        assertThat(accepted.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(record.getTimeOut()).isNotNull();
+        verify(locationRequestRepository).save(any(LocationRequest.class));
+    }
+
+    @Test
+    void clockOutRejectsMissingLocation() {
+        Employee employee = employee(14L, 1L);
+        AttendanceRecord record = record(3253L, employee, LocalDate.now().format(DB_DATE));
+        record.setTimeIn(LocalDateTime.now().minusHours(8));
+        when(attendanceRecordRepository.findById(3253L)).thenReturn(Optional.of(record));
+        ResponseEntity<String> response = controller.markTimeOut(3253L,
+                new MockMultipartFile("imageOut", "tiny.jpg", "image/jpeg", new byte[] {9}),
+                false, false, null, null, null, null);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(record.getTimeOut()).isNull();
     }
 
     @Test

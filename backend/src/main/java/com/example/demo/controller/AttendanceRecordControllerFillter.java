@@ -873,15 +873,15 @@ private List<Employee> resolveEmployeesForCalendar(Long clientId, Employee selec
         return List.of(selectedEmployee);
     }
     if (clientId != null && branch != null) {
-        return employeeRepository.findByClientIdAndBranchIgnoreCase(clientId, branch);
+        return employeeRepository.findByClientIdAndBranchIgnoreCaseAndEmploymentStatusIgnoreCase(clientId, branch, "ACTIVE");
     }
     if (clientId != null) {
-        return employeeRepository.findByClientId(clientId);
+        return employeeRepository.findByClientIdAndEmploymentStatusIgnoreCase(clientId, "ACTIVE");
     }
     if (branch != null) {
-        return employeeRepository.findByBranchIgnoreCase(branch);
+        return employeeRepository.findByBranchIgnoreCaseAndEmploymentStatusIgnoreCase(branch, "ACTIVE");
     }
-    return employeeRepository.findAll();
+    return employeeRepository.findByEmploymentStatusIgnoreCase("ACTIVE");
 }
 
 private Map<String, Object> toEmployeeMap(Employee employeeSource) {
@@ -981,20 +981,22 @@ private int compareRecordMapsNewestFirst(Map<String, Object> left, Map<String, O
         return rightDate.compareTo(leftDate);
     }
     if (leftDate == null && rightDate != null) return 1;
-    if (leftDate != null) return -1;
+    if (leftDate != null && rightDate == null) return -1;
 
     LocalDateTime leftTime = left.get("timeIn") instanceof LocalDateTime time ? time : null;
     LocalDateTime rightTime = right.get("timeIn") instanceof LocalDateTime time ? time : null;
-    if (leftTime != null && rightTime != null) {
+    if (leftTime != null && rightTime != null && !leftTime.equals(rightTime)) {
         return rightTime.compareTo(leftTime);
     }
     if (leftTime == null && rightTime != null) return 1;
-    if (leftTime != null) return -1;
+    if (leftTime != null && rightTime == null) return -1;
     Long leftId = asLong(left.get("id"));
     Long rightId = asLong(right.get("id"));
     if (leftId != null && rightId != null) {
         return rightId.compareTo(leftId);
     }
+    if (leftId == null && rightId != null) return 1;
+    if (leftId != null && rightId == null) return -1;
     return 0;
 }
 

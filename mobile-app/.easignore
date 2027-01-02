@@ -12,6 +12,15 @@ expo-env.d.ts
 # EAS Build system
 .eas/
 build/
+builds/
+eas-archive/
+dist-test/
+
+# Generated Android build output
+android/.gradle/
+android/build/
+android/app/build/
+android/.cxx/
 
 # Native folders
 ios/
@@ -31,6 +40,7 @@ ios/
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+*.log
 
 # macOS system files
 .DS_Store
@@ -41,6 +51,8 @@ yarn-error.*
 .env
 .env.local
 .env.*.local
+credentials.json
+android/local.properties
 
 # TypeScript build info
 *.tsbuildinfo

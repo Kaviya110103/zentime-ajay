@@ -87,6 +87,7 @@ class BackendMySqlIntegrationTest {
         insertClient(2L, "otherco", TENANT_B);
         insertEmployee(TENANT_A, 101L, 1L, "tenant-a-user", "Main", "A101");
         insertEmployee(TENANT_B, 201L, 2L, "tenant-b-user", "Branch B", "B201");
+        jdbcTemplate.update("INSERT INTO " + TENANT_A + ".locations (latitude, longitude, radius, client_id) VALUES (11, 77, 100, 1)");
     }
 
     @AfterEach
@@ -234,6 +235,8 @@ class BackendMySqlIntegrationTest {
 
         mockMvc.perform(multipart("/api/attendance/mark-time-out")
                         .file(photo("imageOut"))
+                        .param("latitude", "11")
+                        .param("longitude", "77")
                         .param("clientId", "1")
                         .param("recordId", String.valueOf(recordId)))
                 .andExpect(status().isOk());
@@ -249,6 +252,8 @@ class BackendMySqlIntegrationTest {
 
         mockMvc.perform(multipart("/api/attendance/mark-time-out")
                         .file(photo("imageOut"))
+                        .param("latitude", "11")
+                        .param("longitude", "77")
                         .param("clientId", "1")
                         .param("recordId", String.valueOf(recordId)))
                 .andExpect(status().isBadRequest());
@@ -271,6 +276,8 @@ class BackendMySqlIntegrationTest {
 
         mockMvc.perform(multipart("/api/attendance/mark-time-out")
                         .file(photo("imageOut"))
+                        .param("latitude", "11")
+                        .param("longitude", "77")
                         .param("clientId", "1")
                         .param("recordId", String.valueOf(recordId)))
                 .andExpect(status().isConflict());
@@ -330,6 +337,8 @@ class BackendMySqlIntegrationTest {
 
         List<Integer> statuses = runConcurrently(2, () -> mockMvc.perform(multipart("/api/attendance/mark-time-out")
                         .file(photo("imageOut"))
+                        .param("latitude", "11")
+                        .param("longitude", "77")
                         .param("clientId", "1")
                         .param("recordId", String.valueOf(recordId)))
                 .andReturn()
@@ -361,6 +370,7 @@ class BackendMySqlIntegrationTest {
     private void createTenantDatabase(String tenantDb) {
         String masterDb = MYSQL.getDatabaseName();
         jdbcTemplate.execute("CREATE DATABASE IF NOT EXISTS `" + tenantDb + "`");
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS `" + tenantDb + "`.locations LIKE `" + masterDb + "`.locations");
         jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS `" + tenantDb + "`.employee LIKE `" + masterDb + "`.employee");
         jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS `" + tenantDb + "`.attendance_record LIKE `" + masterDb + "`.attendance_record");
         jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS `" + tenantDb + "`.holidays LIKE `" + masterDb + "`.holidays");
@@ -370,6 +380,7 @@ class BackendMySqlIntegrationTest {
 
     private void truncateTenant(String tenantDb) {
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS=0");
+        jdbcTemplate.execute("TRUNCATE TABLE `" + tenantDb + "`.locations");
         jdbcTemplate.execute("TRUNCATE TABLE `" + tenantDb + "`.leave_permission");
         jdbcTemplate.execute("TRUNCATE TABLE `" + tenantDb + "`.employee_additional_working_day");
         jdbcTemplate.execute("TRUNCATE TABLE `" + tenantDb + "`.holidays");
@@ -411,9 +422,10 @@ class BackendMySqlIntegrationTest {
         jdbcTemplate.update("""
                 INSERT INTO `%s`.employee (
                     id, first_name, last_name, username, password, email_id, client_id,
-                    branch, shift_start_time, shift_end_time, week_off, company_code, employee_code
+                    branch, shift_start_time, shift_end_time, week_off, company_code, employee_code,
+                    employment_status
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.formatted(tenantDb),
                 id,
                 username,
@@ -427,7 +439,8 @@ class BackendMySqlIntegrationTest {
                 "18:00",
                 "Sunday",
                 clientId == 1L ? "iie" : "otherco",
-                employeeCode);
+                employeeCode,
+                "ACTIVE");
     }
 
     private Long insertAttendance(

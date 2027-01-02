@@ -16,9 +16,10 @@ import {
 } from '@expo/vector-icons';
 import { EmployeeProvider } from '../context/EmployeeContext';
 import { EmployeeContext } from '../context/EmployeeContext';
-import { AdminSessionProvider } from '../context/AdminSessionContext';
+import { AdminSessionProvider, useAdminSession } from '../context/AdminSessionContext';
 import { useNotificationSetup } from '../useNotificationSetup';
 import { buildApiUrl } from '../lib/api';
+import { registerAdminPushToken } from '../lib/adminPushRegistration';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { APP_FONT_FAMILY } from '../lib/typography';
 import { PaperProvider } from 'react-native-paper';
@@ -30,7 +31,9 @@ import * as SystemUI from 'expo-system-ui';
 const NotificationRegistrar = () => {
   const expoPushToken = useNotificationSetup();
   const { employee } = useContext(EmployeeContext);
+  const { adminSession } = useAdminSession();
   const [lastRegisteredToken, setLastRegisteredToken] = useState<string | null>(null);
+  const [lastRegisteredAdminToken, setLastRegisteredAdminToken] = useState<string | null>(null);
 
   useEffect(() => {
     if (!expoPushToken) return;
@@ -65,6 +68,29 @@ const NotificationRegistrar = () => {
 
     register();
   }, [employee, expoPushToken, lastRegisteredToken]);
+
+  useEffect(() => {
+    if (!adminSession?.id) {
+      setLastRegisteredAdminToken(null);
+      return;
+    }
+    if (!expoPushToken) return;
+
+    const registrationKey = `${adminSession.id}:${expoPushToken}`;
+    if (registrationKey === lastRegisteredAdminToken) return;
+
+    const register = async () => {
+      try {
+        await registerAdminPushToken(adminSession.id, expoPushToken);
+        console.log('Admin push token registered for client:', adminSession.id);
+        setLastRegisteredAdminToken(registrationKey);
+      } catch (err) {
+        console.warn('Failed to register admin push token:', err);
+      }
+    };
+
+    register();
+  }, [adminSession?.id, expoPushToken, lastRegisteredAdminToken]);
 
   return null;
 };
@@ -122,6 +148,7 @@ function LayoutContent() {
           <Stack.Screen name="AdminEmployeeDetails" options={{ headerShown: false }} />
           <Stack.Screen name="AdminAttendanceList" options={{ headerShown: false }} />
           <Stack.Screen name="AdminLeavePermissions" options={{ headerShown: false }} />
+          <Stack.Screen name="AdminSupportRequests" options={{ headerShown: false }} />
           <Stack.Screen name="AdminHolidays" options={{ headerShown: false }} />
           <Stack.Screen name="WelcomeBack" options={{ headerShown: false }} />
           <Stack.Screen name="MarkAttendance" options={{ headerShown: false }} />

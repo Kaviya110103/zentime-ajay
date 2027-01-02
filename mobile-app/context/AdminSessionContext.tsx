@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { unregisterAdminPushToken } from '../lib/adminPushRegistration';
 
 export const ADMIN_SESSION_STORAGE_KEY = 'mobileAdminSession';
 
@@ -77,9 +78,12 @@ export function AdminSessionProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const logoutAdmin = useCallback(async () => {
+    if (adminSession?.id) {
+      await unregisterAdminPushToken(adminSession.id);
+    }
     await AsyncStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
     setAdminSessionState(null);
-  }, []);
+  }, [adminSession?.id]);
 
   const value = useMemo(
     () => ({ adminSession, adminReady, setAdminSession, logoutAdmin }),
